@@ -3,11 +3,18 @@ set -euo pipefail
 cd build/src
 jobs=$(nproc)
 (( jobs <= 4 )) || jobs=4
-make -j"$jobs" download || make -j1 download V=s
-df -h .
-if ! make -j"$jobs" world; then
-  df -h .
-  echo '::warning::Retrying serially with verbose diagnostics'
-  make -j1 world V=s
+if (( $# == 0 )); then
+  set -- download prepare world
 fi
-df -h .
+for target in "$@"; do
+  case "$target" in
+    download|prepare|world) ;;
+    *) echo "Unexpected build target: $target" >&2; exit 2 ;;
+  esac
+  if ! make -j"$jobs" "$target"; then
+    df -h .
+    echo "::warning::Retrying $target serially with verbose diagnostics"
+    make -j1 "$target" V=s
+  fi
+  df -h .
+done

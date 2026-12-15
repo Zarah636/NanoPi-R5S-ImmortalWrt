@@ -65,16 +65,22 @@ jobs:
         run: bash scripts/runner.sh
       - name: Resolve sources and validate configuration
         run: python3 scripts/prepare.py "$PROFILE" "$SOURCE"
+      - name: Download source archives
+        run: bash scripts/build.sh download
       - name: Restore compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/src/.ccache
-          key: r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-${{ github.run_id }}
+          key: r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-
             r5s-2512-${{ inputs.profile }}-
-      - name: Download and compile
-        run: bash scripts/build.sh
+      - name: Build host tools, toolchain and kernel
+        id: prepare
+        run: bash scripts/build.sh prepare
+      - name: Compile packages and assemble firmware
+        run: bash scripts/build.sh world
       - name: Verify firmware, partitions and packages
         run: python3 scripts/verify.py "$PROFILE"
       - name: Upload verified files
@@ -85,3 +91,9 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Save compiler cache for retries
+        if: ${{ !cancelled() && (steps.prepare.outcome == 'success' || steps.prepare.outcome == 'failure') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/src/.ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}

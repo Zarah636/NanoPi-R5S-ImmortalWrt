@@ -24,7 +24,9 @@ class RecipeTests(unittest.TestCase):
         self.assertNotIn("write-all", workflow)
         self.assertNotIn(": write", workflow)
         for action in re.findall(r"uses: (\S+)", workflow):
-            self.assertRegex(action, r"^actions/[\w-]+@[0-9a-f]{40}$")
+            self.assertRegex(action, r"^actions/[\w-]+(?:/(?:restore|save))?@[0-9a-f]{40}$")
+        stages = re.findall(r"run: bash scripts/build\.sh (\w+)", workflow)
+        self.assertEqual(stages, ["download", "prepare", "world"])
 
     def test_inputs(self):
         lock = prepare.resolve("locked")
@@ -39,9 +41,23 @@ class RecipeTests(unittest.TestCase):
         for profile in ("base", "extended"):
             config = c.requested_config(profile)
             c.validate_config(config, profile)
-            for key in ("CONFIG_PACKAGE_dockerd=y", "CONFIG_TARGET_ROOTFS_PARTSIZE=2048"):
+            for key in ("CONFIG_PACKAGE_dockerd=y", "CONFIG_TARGET_ROOTFS_PARTSIZE=2048",
+                        "CONFIG_PACKAGE_tar=y", "CONFIG_PACKAGE_xz-utils=y",
+                        "CONFIG_PACKAGE_TAR_XZ=y", "CONFIG_PACKAGE_TAR_GZIP=y"):
                 with self.assertRaises(ValueError):
                     c.validate_config(config.replace(key, ""), profile)
+
+    def test_extended_defconfig_prerequisites(self):
+        config = c.requested_config("extended")
+        disabled = "# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set"
+        self.assertIn(disabled, config.splitlines())
+        for key in ("CONFIG_KERNEL_DEBUG_INFO_BTF=y", "CONFIG_PACKAGE_luci-app-store=y",
+                    "CONFIG_PACKAGE_luci-app-quickstart=y"):
+            with self.assertRaises(ValueError):
+                c.validate_config(config.replace(key, ""), "extended")
+        with self.assertRaises(ValueError):
+            c.validate_config(config.replace(disabled, "CONFIG_KERNEL_DEBUG_INFO_REDUCED=y"),
+                              "extended")
 
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"

@@ -58,6 +58,7 @@ def validate_config(text, profile):
         "CONFIG_TARGET_KERNEL_PARTSIZE=16", "CONFIG_TARGET_ROOTFS_PARTSIZE=2048",
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y", "CONFIG_USE_APK=y",
         "CONFIG_JSON_OVERVIEW_IMAGE_INFO=y", "CONFIG_DOCKER_STO_EXT4=y",
+        "CONFIG_PACKAGE_xz-utils=y", "CONFIG_PACKAGE_TAR_XZ=y", "CONFIG_PACKAGE_TAR_GZIP=y",
         "CONFIG_KERNEL_CGROUPS=y", "CONFIG_KERNEL_NAMESPACES=y",
         "CONFIG_KERNEL_MEMCG=y", "CONFIG_KERNEL_SECCOMP=y",
     }
@@ -67,7 +68,8 @@ def validate_config(text, profile):
     missing = sorted(needed - lines)
     forbidden = sorted(line for line in lines if line in {
         "CONFIG_TARGET_ROOTFS_EXT4FS=y", "CONFIG_TARGET_ROOTFS_EROFS=y",
-        "CONFIG_TARGET_MULTI_PROFILE=y", "CONFIG_PACKAGE_dnsmasq=y", "CONFIG_PACKAGE_ip-tiny=y"
+        "CONFIG_TARGET_MULTI_PROFILE=y", "CONFIG_PACKAGE_dnsmasq=y", "CONFIG_PACKAGE_ip-tiny=y",
+        "CONFIG_KERNEL_DEBUG_INFO_REDUCED=y",
     } or (line.startswith("CONFIG_TARGET_rockchip_armv8_DEVICE_") and line.endswith("=y")
           and line not in needed))
     require(not missing and not forbidden,
