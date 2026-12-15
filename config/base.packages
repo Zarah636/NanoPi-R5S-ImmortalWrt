@@ -1,0 +1,16 @@
+# R5S, network and management
+kmod-r8125 kmod-fs-ext4 block-mount blkid lsblk e2fsprogs mkf2fs partx-utils fdisk
+firewall4 nftables-json ip-full iptables-nft ip6tables-nft dnsmasq-full
+ppp ppp-mod-pppoe odhcp6c odhcpd-ipv6only dropbear
+kmod-nft-socket kmod-nft-tproxy kmod-tun kmod-inet-diag kmod-dummy kmod-ipt-raw
+kmod-nft-fullcone kmod-nft-offload kmod-nf-nathelper kmod-nf-nathelper-extra
+luci luci-base luci-compat luci-ssl-openssl luci-i18n-base-zh-cn luci-theme-bootstrap
+luci-app-firewall luci-app-package-manager luci-app-cpufreq luci-app-ttyd
+luci-proto-ppp luci-proto-ipv6 luci-proto-wireguard wireguard-tools kmod-wireguard
+# Docker and storage
+dockerd docker containerd runc docker-compose luci-app-dockerman
+kmod-veth kmod-br-netfilter kmod-macvlan kmod-usb-storage kmod-usb-storage-uas
+kmod-fs-f2fs kmod-fs-exfat kmod-fs-ntfs3 kmod-fs-vfat kmod-fuse
+luci-app-samba4 samba4-server luci-app-diskman smartmontools
+# OpenClash and tools
+luci-app-openclash ca-bundle bash curl unzip tar git git-http nano iperf3 openssh-sftp-server

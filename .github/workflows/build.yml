@@ -1,0 +1,87 @@
+name: NanoPi R5S · ImmortalWrt 25.12
+run-name: R5S · ${{ inputs.mode }} · ${{ inputs.profile }} · ${{ inputs.source }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check 仅做离线检查，明确选择 build 才会编译固件
+        type: choice
+        required: true
+        default: check
+        options: [check, build]
+      profile:
+        description: extended 完整插件方案，base 主路由与容器基础方案
+        type: choice
+        required: true
+        default: extended
+        options: [extended, base]
+      source:
+        description: locked 固定版本，latest 解析 25.12 分支当次提交
+        type: choice
+        required: true
+        default: locked
+        options: [locked, latest]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r5s-25-12-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Offline tests and shell syntax
+        run: |
+          python3 -m unittest discover -s tests -v
+          bash tests/docker-guard.sh
+          for file in scripts/*.sh; do bash -n "$file"; done
+          for file in overlay/usr/libexec/* overlay/etc/uci-defaults/*; do dash -n "$file"; done
+
+  build:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'build' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PROFILE: ${{ inputs.profile }}
+      SOURCE: ${{ inputs.source }}
+      GOMAXPROCS: '3'
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check hosted runner space and install build dependencies
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: bash scripts/runner.sh
+      - name: Resolve sources and validate configuration
+        run: python3 scripts/prepare.py "$PROFILE" "$SOURCE"
+      - name: Restore compiler cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/src/.ccache
+          key: r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-${{ github.run_id }}
+          restore-keys: |
+            r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-
+            r5s-2512-${{ inputs.profile }}-
+      - name: Download and compile
+        run: bash scripts/build.sh
+      - name: Verify firmware, partitions and packages
+        run: python3 scripts/verify.py "$PROFILE"
+      - name: Upload verified files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: r5s-25.12-${{ inputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

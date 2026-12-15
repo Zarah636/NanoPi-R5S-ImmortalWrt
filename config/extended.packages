@@ -1,0 +1,13 @@
+# Desktop and file services
+luci-theme-aurora luci-app-store luci-app-quickstart luci-app-linkease
+linkease linkease-common-bin quickstart luci-lib-iform
+luci-app-floatip luci-app-bandix bandix
+luci-app-dufs luci-app-filebrowser-go luci-app-filemanager luci-app-openlist
+luci-app-usb-printer luci-app-wol luci-app-upnp
+# Additional clients (do not enable competing proxy services together)
+luci-app-openvpn luci-app-openvpn-server openvpn-openssl
+luci-app-tailscale-community luci-app-homeproxy luci-app-passwall
+luci-app-dae luci-app-daed luci-app-nikki mihomo-meta
+kmod-fs-btrfs btrfs-progs kmod-md-raid0 kmod-md-raid1 kmod-md-raid10 mdadm
+kmod-iwlwifi iwlwifi-firmware-ax200 iwlwifi-firmware-ax201 iwlwifi-firmware-ax210
+kmod-mt7921e kmod-mt7921u kmod-mt7921s mt7921bt-firmware mt7922bt-firmware wpad-openssl

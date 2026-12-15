@@ -1,0 +1,32 @@
+#!/bin/sh
+# Check before procd starts dockerd or rewrites its configuration.
+deny() {
+    logger -t r5s-docker "$1"
+    echo "dockerd: $1" >&2
+    exit 1
+}
+root="$(uci -q get dockerd.globals.data_root)"
+uuid="$(uci -q get dockerd.globals.r5s_uuid)"
+[ -n "$uuid" ] || deny 'Set r5s_uuid locally after verifying the data partition.'
+[ -z "$(uci -q get dockerd.globals.alt_config_file)" ] || deny 'Alternate daemon config is not supported.'
+[ "$(uci -q get dockerd.globals.storage_driver)" = overlay2 ] || deny 'Expected overlay2.'
+case "$root" in
+    /mnt/?*) ;;
+    *) deny 'Configure data_root as the exact mount point under /mnt.' ;;
+esac
+[ "$(readlink -f "$root")" = "$root" ] || deny 'Use a canonical mount point.'
+device="$(awk -v path="$root" '
+    $2 == path {
+        count++
+        if ($3 == "ext4" && $4 ~ /(^|,)rw(,|$)/) dev = $1
+    }
+    END { if (count == 1) print dev }
+' /proc/mounts)"
+[ -b "$device" ] || deny 'Expected exactly one read-write ext4 block mount at data_root.'
+actual="$(block info "$device" | sed -n 's/.* UUID="\([^"]*\)".*/\1/p')"
+[ "$uuid" = "$actual" ] || deny 'Unexpected filesystem UUID.'
+for d in containers overlay2 image/overlay2; do
+    [ -d "$root/$d" ] && [ "$(readlink -f "$root/$d")" = "$root/$d" ] ||
+        deny 'Missing existing Docker overlay2 data. Verify the offline backup and mount.'
+done
+exit 0

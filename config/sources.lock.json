@@ -1,0 +1,115 @@
+{
+  "official": {
+    "immortalwrt": [
+      "immortalwrt/immortalwrt",
+      "8801380bef723c416a802c27d1d7fd09a87167bf"
+    ],
+    "packages": [
+      "immortalwrt/packages",
+      "8d87bed9f6714dfdafe807aedf63f0a35e36b8cc"
+    ],
+    "luci": [
+      "immortalwrt/luci",
+      "f3a8385c9ed93ded6a6ed61ee481a08d6864dc99"
+    ],
+    "routing": [
+      "openwrt/routing",
+      "bfe1c696846e6c5bf69df97d155f639879cf9729"
+    ],
+    "telephony": [
+      "openwrt/telephony",
+      "c58ec5a6703966dcccb53d0919698c8aba3a9ef5"
+    ],
+    "video": [
+      "openwrt/video",
+      "094bf58da6682f895255a35a84349a79dab4bf95"
+    ]
+  },
+  "extra": {
+    "aurora": [
+      "eamonxg/luci-theme-aurora",
+      "1e0488f3e521e965a18e6ee7735085f01dd07019",
+      {
+        ".": "luci-theme-aurora"
+      }
+    ],
+    "istore": [
+      "linkease/istore",
+      "a97ace34f2da358a015b094d326bba2697697f2e",
+      {
+        "luci/luci-app-store": "luci-app-store",
+        "luci/taskd": "taskd",
+        "luci/luci-lib-taskd": "luci-lib-taskd",
+        "luci/luci-lib-xterm": "luci-lib-xterm"
+      }
+    ],
+    "nas": [
+      "linkease/nas-packages",
+      "a3f9f1053732101739fcd832f98f8c999f9e7476",
+      {
+        "network/services/linkease": "linkease",
+        "network/services/linkease-common-bin": "linkease-common-bin",
+        "network/services/quickstart": "quickstart",
+        "network/services/floatip": "floatip"
+      }
+    ],
+    "nas_ui": [
+      "linkease/nas-packages-luci",
+      "4b5cec731597b60b9644635ca72983655d2aa58f",
+      {
+        "luci/luci-app-linkease": "luci-app-linkease",
+        "luci/luci-lib-linkeasefile": "luci-lib-linkeasefile",
+        "luci/luci-app-quickstart": "luci-app-quickstart",
+        "luci/luci-app-floatip": "luci-app-floatip",
+        "luci/luci-lib-iform": "luci-lib-iform"
+      }
+    ],
+    "nikki": [
+      "nikkinikki-org/OpenWrt-nikki",
+      "2f47af550bc2562f103b4966f494e456b0e0b931",
+      {
+        "luci-app-nikki": "luci-app-nikki",
+        "nikki": "nikki",
+        "mihomo-meta": "mihomo-meta"
+      }
+    ],
+    "bandix": [
+      "timsaya/openwrt-bandix",
+      "36b666a231a2bf0cf254c4c1c2da952a49912ad8",
+      {
+        "openwrt-bandix": "bandix"
+      }
+    ],
+    "bandix_ui": [
+      "timsaya/luci-app-bandix",
+      "108369b8da05f01296a3ed0210a2ab60809712e5",
+      {
+        "luci-app-bandix": "luci-app-bandix"
+      }
+    ]
+  },
+  "smart": {
+    "url": "https://raw.githubusercontent.com/vernesong/OpenClash/b39bb7f427773b2058e2458b05d2903165150a09/master/smart/clash-linux-arm64.tar.gz",
+    "sha256": "91c362196adb5862a73d6b77652838cab5d10e6611cb579c7223d31c6aac22f9"
+  },
+  "runtime": {
+    "docker": [
+      "29.7.2",
+      "225b7ab2a15f5230b482df8461069cd4bce38891266fb9898d4188d0a3cbf54a",
+      "a7dcaa6"
+    ],
+    "dockerd": [
+      "29.7.2",
+      "3a93a88bff41ffa6f4dca9f4ed9fc05e7fdb08e0f9014cf1d8177f85ecbc0683",
+      "6a43e3d"
+    ],
+    "containerd": [
+      "2.3.3",
+      "fcff2096ef20f1bc1d939bc55a8b831ea3eface574463fd7dc770b33ffe317b2"
+    ],
+    "runc": [
+      "1.4.3",
+      "e0a89f9e883ce93e740d14bb105b25c665f7d7beade4cfd0714fcafb38855d35"
+    ]
+  }
+}

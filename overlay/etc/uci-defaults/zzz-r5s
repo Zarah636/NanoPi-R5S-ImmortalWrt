@@ -1,0 +1,12 @@
+#!/bin/sh
+# No subscriptions or personal settings. Leave network roles to the board defaults.
+if uci -q get openclash.config >/dev/null; then
+    uci -q set openclash.config.enable='0'
+    uci -q set openclash.config.smart_enable='1'
+    uci -q set openclash.config.core_type='Smart'
+    uci -q commit openclash
+fi
+for service in ttyd miniupnpd linkease; do
+    [ ! -x "/etc/init.d/$service" ] || "/etc/init.d/$service" disable
+done
+exit 0
