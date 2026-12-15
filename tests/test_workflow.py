@@ -1,5 +1,6 @@
 """Offline fixtures only. No network, root privileges, make or device access."""
 import gzip
+import hashlib
 import io
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import common as c
@@ -59,6 +61,21 @@ class RecipeTests(unittest.TestCase):
             c.validate_config(config.replace(disabled, "CONFIG_KERNEL_DEBUG_INFO_REDUCED=y"),
                               "extended")
 
+    def test_first_boot_mirror(self):
+        upstream = ('apk_mirror="$(uci -q get system.@imm_init[0].apk_mirror)"\n'
+                    'if [ -z "$apk_mirror" ]; then\n'
+                    '\tapk_mirror="https://mirrors.vsean.net/openwrt"\nfi\n')
+        patched = prepare.patch_default_mirror(upstream)
+        self.assertEqual(patched, upstream.replace("https://mirrors.vsean.net/openwrt", c.APK_BASE))
+        for unexpected in (patched, upstream + upstream):
+            with self.assertRaises(ValueError):
+                prepare.patch_default_mirror(unexpected)
+        config = c.requested_config("extended")
+        for key in ("CONFIG_PACKAGE_openwrt-keyring=y", "CONFIG_SIGNED_PACKAGES=y",
+                    "CONFIG_FEED_luci=y", "# CONFIG_FEED_video is not set"):
+            with self.assertRaises(ValueError):
+                c.validate_config(config.replace(key, ""), "extended")
+
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"
         self.assertEqual({f.relative_to(overlay).as_posix() for f in overlay.rglob("*") if f.is_file()},
@@ -82,6 +99,37 @@ class RecipeTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_apk_repositories(self):
+        root = "https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT"
+        urls = [root + "/targets/rockchip/armv8/packages/packages.adb"]
+        urls.extend(f"{root}/packages/aarch64_generic/{feed}/packages.adb"
+                    for feed in ["base", "luci", "packages", "routing", "telephony"])
+        files = {
+            "distfeeds.list": "\n".join(urls).encode(),
+            "customfeeds.list": b"# example only\n",
+            "compat.list": verify.ISTORE_COMPAT.encode(),
+            "99-default-settings-chinese": b'\tapk_mirror="https://downloads.immortalwrt.org"\n',
+            "immortalwrt-25.12.pem": b"key1",
+            "istore.pem": b"key2",
+        }
+        keys = {n: hashlib.sha256(files[n]).hexdigest() for n in verify.APK_KEYS}
+
+        def read(path):
+            return files[Path(path).name]
+
+        with patch.dict(verify.APK_KEYS, keys):
+            self.assertEqual(verify.check_repositories(read, "base")["compat"], [])
+            self.assertEqual(verify.check_repositories(read, "extended")["distfeeds"], urls)
+            for bad in (urls[:-1], urls + [urls[1].replace("/base/", "/video/")],
+                        urls + [urls[0]], [s.replace("immortalwrt", "openwrt") for s in urls]):
+                with patch.dict(files, {"distfeeds.list": "\n".join(bad).encode()}):
+                    with self.assertRaises(ValueError):
+                        verify.check_repositories(read, "extended")
+            for name in files:
+                with patch.dict(files, {name: b"unexpected"}):
+                    with self.assertRaises(ValueError):
+                        verify.check_repositories(read, "extended")
+
     @staticmethod
     def mbr():
         table = bytearray(512)

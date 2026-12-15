@@ -5,11 +5,12 @@ import shutil
 import subprocess
 import tarfile
 
-from common import (BRANCH, BUILD, LOCK, ROOT, SRC, read_json, requested_config,
+from common import (APK_BASE, BRANCH, BUILD, LOCK, ROOT, SRC, read_json, requested_config,
                     require, sha256, validate_config, version_tuple, write_json)
 
 GUARD = "/usr/libexec/r5s-docker-check || return 1"
 NO_RULE = "#!/bin/sh\nexit 0\n"
+CHINESE_DEFAULTS = "99-default-settings-chinese"
 
 
 def run(*args, cwd=SRC):
@@ -50,6 +51,12 @@ def replace_once(text, pattern, new):
     result, count = re.subn(pattern, new, text, flags=re.MULTILINE)
     require(count == 1, f"Upstream changed. Expected exactly one match for {pattern}")
     return result
+
+
+def patch_default_mirror(text):
+    # Change only the fresh-install fallback. Keep the user's UCI override and locale.
+    return replace_once(text, r'^\tapk_mirror="https://mirrors\.vsean\.net/openwrt"$',
+                        f'\tapk_mirror="{APK_BASE}"')
 
 
 def patch_recipe(text, entry):
@@ -143,6 +150,8 @@ def main():
     for name, (repo, rev) in official.items():
         print(f"{name} {repo} {rev}", flush=True)
     fetch(SRC, *official["immortalwrt"])
+    defaults = SRC / "package/emortal/default-settings/files" / CHINESE_DEFAULTS
+    defaults.write_text(patch_default_mirror(defaults.read_text()))
     feeds = {n: spec for n, spec in official.items() if n != "immortalwrt"}
     (SRC / "feeds.conf").write_text("".join(
         f"src-git {name} {url(repo)}^{rev}\n" for name, (repo, rev) in feeds.items()

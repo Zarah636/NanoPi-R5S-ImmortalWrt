@@ -29,6 +29,20 @@
 - 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
 - 不在公开仓库、Actions 输入、日志或产物中放入路由器备份、完整 UCI 配置、密钥、订阅、拨号信息、数据盘 UUID 或业务文件。第三方软件包含预编译组件，分发前应自行核对各自许可。
 
+## 设备端 APK 软件源
+
+全新安装默认直接使用 [ImmortalWrt 25.12-SNAPSHOT](https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/)，保留中文环境及手动设置镜像的能力。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。扩展版另外保留 iStore 的 `compat.list` 与对应公钥。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
+
+验收从成品读取源列表、首次启动脚本与软件源公钥，结果写入 `verification.json` 的 `apk_repositories`。源码锁不冻结在线仓库。升级时原有的 `opkg_mirror` 或 `apk_mirror` 设置可能改变实际地址，首次启动后可查看下列输出核对。
+
+```sh
+cat /etc/apk/repositories.d/*.list
+uci -q get 'system.@imm_init[0].apk_mirror'
+apk update
+```
+
+换源时只替换 ImmortalWrt 仓库的站点前缀，保留版本、架构和索引路径。不要混入 OpenWrt 或旧版 opkg 仓库。自编内核使用同一次编译的模块，避免在缺少对应 ABI 的情况下强制安装官方模块。不要用全量升级覆盖定制的 Docker 运行时和启动检查。
+
 ## 产物及验收
 
 使用 [GitHub 托管 Ubuntu 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)和 350 分钟的编译任务上限。仅在临时托管机清理指定预装 SDK，安装依赖后剩余不足 30 GiB 时停止。扩展版首次编译仍可能受磁盘、下载速度或[作业时间限制](https://docs.github.com/en/actions/reference/limits)影响。`scripts/runner.sh` 专用于托管运行器，勿在个人电脑或服务器执行。

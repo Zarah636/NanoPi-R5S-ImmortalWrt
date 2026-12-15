@@ -13,6 +13,9 @@ PROFILE = "friendlyarm_nanopi-r5s"
 DEVICE = "friendlyarm,nanopi-r5s"
 TARGET = "rockchip/armv8"
 BRANCH = "openwrt-25.12"
+APK_BASE = "https://downloads.immortalwrt.org"
+APK_ARCH = "aarch64_generic"
+APK_FEEDS = ("luci", "packages", "routing", "telephony")
 
 
 def require(ok, message):
@@ -57,11 +60,14 @@ def validate_config(text, profile):
         f"CONFIG_TARGET_rockchip_armv8_DEVICE_{PROFILE}=y",
         "CONFIG_TARGET_KERNEL_PARTSIZE=16", "CONFIG_TARGET_ROOTFS_PARTSIZE=2048",
         "CONFIG_TARGET_ROOTFS_SQUASHFS=y", "CONFIG_USE_APK=y",
+        "CONFIG_SIGNED_PACKAGES=y", "CONFIG_PACKAGE_openwrt-keyring=y", "CONFIG_PER_FEED_REPO=y",
+        "# CONFIG_FEED_video is not set",
         "CONFIG_JSON_OVERVIEW_IMAGE_INFO=y", "CONFIG_DOCKER_STO_EXT4=y",
         "CONFIG_PACKAGE_xz-utils=y", "CONFIG_PACKAGE_TAR_XZ=y", "CONFIG_PACKAGE_TAR_GZIP=y",
         "CONFIG_KERNEL_CGROUPS=y", "CONFIG_KERNEL_NAMESPACES=y",
         "CONFIG_KERNEL_MEMCG=y", "CONFIG_KERNEL_SECCOMP=y",
     }
+    needed.update(f"CONFIG_FEED_{name}=y" for name in APK_FEEDS)
     if profile == "extended":
         needed.update({"CONFIG_KERNEL_DEBUG_INFO_BTF=y", "CONFIG_KERNEL_BPF_EVENTS=y"})
     needed.update(f"CONFIG_PACKAGE_{n}=y" for n in packages(profile))
@@ -69,7 +75,7 @@ def validate_config(text, profile):
     forbidden = sorted(line for line in lines if line in {
         "CONFIG_TARGET_ROOTFS_EXT4FS=y", "CONFIG_TARGET_ROOTFS_EROFS=y",
         "CONFIG_TARGET_MULTI_PROFILE=y", "CONFIG_PACKAGE_dnsmasq=y", "CONFIG_PACKAGE_ip-tiny=y",
-        "CONFIG_KERNEL_DEBUG_INFO_REDUCED=y",
+        "CONFIG_KERNEL_DEBUG_INFO_REDUCED=y", "CONFIG_BUILDBOT=y", "CONFIG_FEED_video=y",
     } or (line.startswith("CONFIG_TARGET_rockchip_armv8_DEVICE_") and line.endswith("=y")
           and line not in needed))
     require(not missing and not forbidden,

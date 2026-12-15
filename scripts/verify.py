@@ -10,14 +10,21 @@ import tarfile
 import tempfile
 import zlib
 
-from common import (BUILD, DEVICE, PROFILE, ROOT, SRC, TARGET, packages, read_json,
-                    require, sha256, validate_config, version_tuple, write_json)
-from prepare import GUARD, NO_RULE
+from common import (APK_ARCH, APK_BASE, APK_FEEDS, BUILD, DEVICE, PROFILE, ROOT, SRC, TARGET,
+                    packages, read_json, require, sha256, validate_config, version_tuple, write_json)
+from prepare import CHINESE_DEFAULTS, GUARD, NO_RULE
 
 SECTOR = 512
 PARTS = [(65536, 32768), (131072, 4194304)]
 END = 4325376 * SECTOR
 OUT = ROOT / "out"
+APK_RELEASE = f"{APK_BASE}/releases/25.12-SNAPSHOT"
+ISTORE_COMPAT = "https://istore.istoreos.com/repo-apk/all/compat/packages.adb"
+# SHA-256 of the PEM files in immortalwrt/keyring@14e1f88 and linkease/istore@a97ace3.
+APK_KEYS = {
+    "immortalwrt-25.12.pem": "c0da9b5747f3fb16ea64fa37acda4df3723ac22ec30ca0dc6f5c89efc0161f1f",
+    "istore.pem": "17d39c124a39a0f0bf54601073ddb3d42bad45b40be9ad28c17e805bee04db08",
+}
 
 
 def check_mbr(mbr):
@@ -56,6 +63,35 @@ def check_layout(f):
     require(f.read(4) == b"hsqs", "Expected SquashFS on p2")
 
 
+def repository_lines(data):
+    return [line.strip() for line in data.decode().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
+def check_repositories(cat, profile):
+    directory = "etc/apk/repositories.d/"
+    expected = [f"{APK_RELEASE}/targets/{TARGET}/packages/packages.adb"]
+    expected.extend(f"{APK_RELEASE}/packages/{APK_ARCH}/{name}/packages.adb"
+                    for name in ("base", *APK_FEEDS))
+    distfeeds = repository_lines(cat(directory + "distfeeds.list"))
+    require(sorted(distfeeds) == sorted(expected), f"Unexpected APK repositories: {distfeeds}")
+    require(not repository_lines(cat(directory + "customfeeds.list")), "Unexpected custom feed")
+    defaults = cat("etc/uci-defaults/" + CHINESE_DEFAULTS).decode()
+    require(f'\tapk_mirror="{APK_BASE}"' in defaults.splitlines()
+            and "mirrors.vsean.net" not in defaults, "Check first-boot APK mirror")
+    keys = ["immortalwrt-25.12.pem"]
+    compat = []
+    if profile == "extended":
+        compat = repository_lines(cat(directory + "compat.list"))
+        require(compat == [ISTORE_COMPAT], "Unexpected iStore compatibility feed")
+        keys.append("istore.pem")
+    for name in keys:
+        require(hashlib.sha256(cat("etc/apk/keys/" + name)).hexdigest() == APK_KEYS[name],
+                f"Unexpected repository public key: {name}")
+    return {"distfeeds": distfeeds, "compat": compat,
+            "public_key_sha256": {name: APK_KEYS[name] for name in keys}}
+
+
 def check_root(raw, profile, selection):
     def cat(path):
         return subprocess.check_output(["unsquashfs", "-offset", str(PARTS[1][0] * SECTOR),
@@ -76,6 +112,7 @@ def check_root(raw, profile, selection):
     require(any(z.startswith("zone") and re.search(r"(?m)^\s*option\s+name\s+wan\s*$", z)
                 and re.search(r"(?m)^\s*option\s+input\s+REJECT\s*$", z) for z in zones),
             "Check default WAN input policy")
+    return check_repositories(cat, profile)
 
 
 def one(items, label):
@@ -155,7 +192,7 @@ def main():
         with image.open("rb") as stream, raw.open("w+b") as f:
             length = unpack(stream, f)
             check_layout(f)
-        check_root(raw, profile, selection)
+        repositories = check_root(raw, profile, selection)
     installed = check_manifest(manifest.read_text(), profile, read_json(BUILD / "lock.json")["runtime"])
     modules = check_kmods(target, installed)
     OUT.mkdir()
@@ -178,6 +215,7 @@ def main():
         "first_excluded_sector": length // SECTOR, "kernel": installed["kernel"],
         "dropbear": installed["dropbear"], "verified_module_count": len(modules),
         "package_count": len(installed), "profile": profile,
+        "apk_repositories": repositories,
     }
     write_json(OUT / "verification.json", summary)
     checksums = "".join(f"{sha256(p)}  {p.name}\n" for p in sorted(OUT.iterdir()))
