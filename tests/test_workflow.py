@@ -90,6 +90,20 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.patch_flow_offloading(unexpected)
 
+    def test_containerd_embedded_version(self):
+        locked = c.read_json(c.LOCK)["runtime"]["containerd"]
+        self.assertEqual(locked[0], "2.3.3")
+        start = "GO_PKG_INSTALL_EXTRA:=\\\n"
+        rest = ("\tvendor/google.golang.org/protobuf/internal/editiondefaults/editions_defaults.binpb \\\n"
+                "\tMakefile \\\n\tvendor/modules.txt\n")
+        old = start + rest
+        fixed = prepare.include_nri_info(old)
+        self.assertEqual(fixed, start + "\tvendor/github.com/containerd/nri/pkg/version/info/none \\\n" + rest)
+        self.assertEqual(prepare.include_nri_info(fixed), fixed)
+        for unexpected in (rest, old + old):
+            with self.assertRaises(ValueError):
+                prepare.include_nri_info(unexpected)
+
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"
         self.assertEqual({f.relative_to(overlay).as_posix() for f in overlay.rglob("*") if f.is_file()},

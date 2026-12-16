@@ -12,6 +12,7 @@ GUARD = "/usr/libexec/r5s-docker-check || return 1"
 NO_RULE = "#!/bin/sh\nexit 0\n"
 CHINESE_DEFAULTS = "99-default-settings-chinese"
 FIREWALL_PATCH = "package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch"
+NRI_INFO = "vendor/github.com/containerd/nri/pkg/version/info/none"
 
 
 def run(*args, cwd=SRC):
@@ -68,6 +69,15 @@ def patch_flow_offloading(text):
                         software + hardware + "0")
 
 
+def include_nri_info(text):
+    # containerd 2.3.3 embeds the NRI info directory. Its only file has no extension.
+    if NRI_INFO in text.split():
+        return text
+    anchor = "GO_PKG_INSTALL_EXTRA:=\\"
+    return replace_once(text, "^" + re.escape(anchor) + "$",
+                        lambda _: f"{anchor}\n\t{NRI_INFO} \\")
+
+
 def patch_recipe(text, entry):
     version, digest, *commit = entry
     found = re.search(r"^PKG_VERSION:=(\S+)$", text, re.MULTILINE)
@@ -96,7 +106,10 @@ def guard_init(text):
 def patch_runtime(utils, runtime):
     for name, entry in runtime.items():
         path = utils / name / "Makefile"
-        path.write_text(patch_recipe(path.read_text(), entry))
+        recipe = patch_recipe(path.read_text(), entry)
+        if name == "containerd" and entry[0] == "2.3.3":
+            recipe = include_nri_info(recipe)
+        path.write_text(recipe)
     require("PKG_VERSION:=0.19.0\n" in (utils / "tini/Makefile").read_text(),
             "Recheck Docker's tini dependency")
     dockerd = utils / "dockerd"
