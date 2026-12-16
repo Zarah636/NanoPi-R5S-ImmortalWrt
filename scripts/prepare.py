@@ -119,6 +119,34 @@ def patch_runtime(utils, runtime):
     init.write_text(guard_init(init.read_text()))
 
 
+def configure_openvpn(feeds):
+    # Both APKs ship /etc/config/openvpn. Keep the daemon as sole owner and
+    # supply the disabled instance expected by the server UI and client export.
+    app = feeds / "luci/applications/luci-app-openvpn-server/root/etc"
+    template = app / "config/openvpn"
+    defaults = app / "uci-defaults/openvpn"
+    daemon = feeds / "packages/net/openvpn/files/openvpn.config"
+    for path in (template, defaults, daemon):
+        require(path.is_file() and not path.is_symlink(), f"Review OpenVPN input: {path}")
+    require("set firewall.openvpn.target='ACCEPT'" in defaults.read_text(),
+            "Review OpenVPN first-boot behavior")
+    require("config openvpn sample_server" in daemon.read_text(), "Review OpenVPN sample config")
+    config = template.read_text()
+    check_openvpn(config)
+    template.replace(daemon)
+    # Leave firewall, network and certificate setup to the administrator.
+    defaults.write_text(NO_RULE)
+
+
+def check_openvpn(text):
+    config = [s.split("#", 1)[0].replace("'", "").replace('"', "").split()
+              for s in text.splitlines()]
+    sections = [s for s in config if s[:1] == ["config"]]
+    switches = [s for s in config if s[:2] in (["option", "enable"], ["option", "enabled"])]
+    require(sections == [["config", "openvpn", "myvpn"]] and switches == [["option", "enabled", "0"]],
+            "Check disabled myvpn template")
+
+
 def add_extras(extras):
     target = SRC / "package/r5s"
     for label, (repo, revision, dirs) in extras.items():
@@ -185,6 +213,7 @@ def main():
         require(git("rev-parse", "HEAD", cwd=SRC / "feeds" / name) == rev, f"Wrong feed {name}")
     patch_runtime(SRC / "feeds/packages/utils", lock["runtime"])
     if args.profile == "extended":
+        configure_openvpn(SRC / "feeds")
         add_extras(lock["extra"])
     run("./scripts/feeds", "update", "-i", "packages")
     run("./scripts/feeds", "install", "-a")

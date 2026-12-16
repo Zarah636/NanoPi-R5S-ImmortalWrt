@@ -104,6 +104,33 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.include_nri_info(unexpected)
 
+    def test_openvpn_config_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feeds = Path(tmp)
+            app = feeds / "luci/applications/luci-app-openvpn-server/root/etc"
+            template = app / "config/openvpn"
+            defaults = app / "uci-defaults/openvpn"
+            daemon = feeds / "packages/net/openvpn/files/openvpn.config"
+            for path in (template, defaults, daemon):
+                path.parent.mkdir(parents=True)
+            original = "config openvpn sample_server\n\toption enabled 0\n"
+            daemon.write_text(original)
+            defaults.write_text("set firewall.openvpn.target='ACCEPT'\n")
+            config = "config openvpn 'myvpn'\n\toption enabled '0'\n\toption dev 'tun'\n"
+            for bad in (config.replace("'0'", "'1'"), config + "option enable 1\n",
+                        config.replace("myvpn", "other"), config + original):
+                template.write_text(bad)
+                with self.assertRaises(ValueError):
+                    prepare.configure_openvpn(feeds)
+                self.assertEqual(daemon.read_text(), original)
+            template.write_text(config)
+            prepare.configure_openvpn(feeds)
+            self.assertFalse(template.exists())
+            self.assertEqual(daemon.read_text(), config)
+            self.assertEqual(defaults.read_text(), prepare.NO_RULE)
+            with self.assertRaises(ValueError):
+                prepare.configure_openvpn(feeds)
+
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"
         self.assertEqual({f.relative_to(overlay).as_posix() for f in overlay.rglob("*") if f.is_file()},

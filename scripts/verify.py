@@ -12,7 +12,7 @@ import zlib
 
 from common import (APK_ARCH, APK_BASE, APK_FEEDS, BUILD, DEVICE, PROFILE, ROOT, SRC, TARGET,
                     packages, read_json, require, sha256, validate_config, version_tuple, write_json)
-from prepare import CHINESE_DEFAULTS, GUARD, NO_RULE
+from prepare import CHINESE_DEFAULTS, GUARD, NO_RULE, check_openvpn
 
 SECTOR = 512
 PARTS = [(65536, 32768), (131072, 4194304)]
@@ -157,6 +157,9 @@ def check_root(raw, profile, selection):
     if profile == "extended":
         require(cat("etc/uci-defaults/linkease-fw") == NO_RULE.encode(),
                 "Unexpected LinkEase firewall defaults")
+        require(cat("etc/uci-defaults/openvpn") == NO_RULE.encode(),
+                "Unexpected OpenVPN firewall defaults")
+        check_openvpn(cat("etc/config/openvpn").decode())
     digest = hashlib.sha256(cat("etc/openclash/core/clash_meta")).hexdigest()
     require(digest == selection["smart_binary_sha256"], "Smart core in image does not match")
     offload = check_firewall(cat("etc/config/firewall").decode())
