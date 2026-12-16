@@ -22,6 +22,12 @@ on:
         required: true
         default: locked
         options: [locked, latest]
+      cache:
+        description: auto 复用已完成的编译结果，clean 本轮跳过所有跨任务缓存读写
+        type: choice
+        required: true
+        default: auto
+        options: [auto, clean]
 
 permissions:
   contents: read
@@ -42,6 +48,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -v
           bash tests/docker-guard.sh
+          bash tests/build-retry.sh
           for file in scripts/*.sh; do bash -n "$file"; done
           for file in overlay/usr/libexec/* overlay/etc/uci-defaults/*; do dash -n "$file"; done
 
@@ -55,6 +62,7 @@ jobs:
       SOURCE: ${{ inputs.source }}
       GOMAXPROCS: '3'
       CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,21 +73,87 @@ jobs:
         run: bash scripts/runner.sh
       - name: Resolve sources and validate configuration
         run: python3 scripts/prepare.py "$PROFILE" "$SOURCE"
+      - name: Identify reusable inputs
+        id: keys
+        if: inputs.cache == 'auto'
+        continue-on-error: true
+        run: python3 scripts/build_cache.py plan
       - name: Download source archives
         run: bash scripts/build.sh download
       - name: Restore compiler cache
         id: ccache
+        if: inputs.cache == 'auto'
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/src/.ccache
-          key: r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: r5s-2512-${{ inputs.profile }}-v2-${{ hashFiles('build/lock.json', 'build/src/.config') }}-ready
           restore-keys: |
+            r5s-2512-${{ inputs.profile }}-v2-${{ hashFiles('build/lock.json', 'build/src/.config') }}-
             r5s-2512-${{ inputs.profile }}-${{ hashFiles('build/lock.json', 'build/src/.config') }}-
             r5s-2512-${{ inputs.profile }}-
+      - name: Restore host tools and cross compiler
+        id: kit
+        if: steps.keys.outputs.kit != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/reuse/kit
+          key: r5s-kit-${{ steps.keys.outputs.kit }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: r5s-kit-${{ steps.keys.outputs.kit }}-
+      - name: Validate toolchain and check GCC target
+        id: reuse_kit
+        if: steps.kit.outputs.cache-matched-key != ''
+        continue-on-error: true
+        run: python3 scripts/build_cache.py restore-kit "${{ steps.keys.outputs.kit }}"
       - name: Build host tools, toolchain and kernel
         id: prepare
+        env:
+          REUSED_KIT: ${{ steps.reuse_kit.outputs.active }}
         run: bash scripts/build.sh prepare
+      - name: Checkpoint tools before package installation
+        id: new_kit
+        if: steps.keys.outputs.kit != '' && (steps.reuse_kit.outputs.active != 'true' || steps.prepare.outputs.rebuilt == 'true')
+        continue-on-error: true
+        run: python3 scripts/build_cache.py save-kit "${{ steps.keys.outputs.kit }}"
+      - name: Save host tools and cross compiler
+        if: steps.new_kit.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/reuse/kit
+          key: r5s-kit-${{ steps.keys.outputs.kit }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restore Go objects and Go and Cargo downloads
+        id: lang
+        if: steps.keys.outputs.apps != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/reuse/lang
+          key: r5s-lang-v1-${{ inputs.profile }}-${{ steps.keys.outputs.apps }}-ready
+          restore-keys: |
+            r5s-lang-v1-${{ inputs.profile }}-${{ steps.keys.outputs.apps }}-
+            r5s-lang-v1-${{ inputs.profile }}-
+      - name: Restore language caches to the feed's build paths
+        if: steps.lang.outputs.cache-matched-key != ''
+        continue-on-error: true
+        run: python3 scripts/build_cache.py restore-lang "${{ steps.keys.outputs.apps }}"
+      - name: Restore completed Rust, Go and program builds
+        id: apps
+        if: steps.keys.outputs.apps != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/reuse/apps
+          key: r5s-apps-${{ steps.keys.outputs.apps }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: r5s-apps-${{ steps.keys.outputs.apps }}-
+      - name: Validate individual program checkpoints
+        id: reuse_apps
+        if: steps.apps.outputs.cache-matched-key != ''
+        continue-on-error: true
+        run: python3 scripts/build_cache.py restore-apps "${{ steps.keys.outputs.apps }}"
       - name: Compile packages and assemble firmware
+        id: world
         run: bash scripts/build.sh world
       - name: Verify firmware, partitions and packages
         run: python3 scripts/verify.py "$PROFILE"
@@ -91,9 +165,37 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      # Keep completed work even when a later package, image check or upload fails.
+      - name: Collect completed programs for retries
+        id: new_apps
+        if: ${{ !cancelled() && steps.keys.outputs.apps != '' && (steps.world.outcome == 'success' || steps.world.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          ACTIVE: ${{ steps.reuse_apps.outputs.active }}
+        run: python3 scripts/build_cache.py save-apps "${{ steps.keys.outputs.apps }}" "$ACTIVE"
+      - name: Save additional completed programs
+        if: ${{ !cancelled() && steps.new_apps.outputs.ready == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/reuse/apps
+          key: r5s-apps-${{ steps.keys.outputs.apps }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Collect bounded Go objects and dependencies
+        id: new_lang
+        if: ${{ !cancelled() && steps.keys.outputs.apps != '' && steps.lang.outputs.cache-hit != 'true' && (steps.world.outcome == 'success' || steps.world.outcome == 'failure') }}
+        continue-on-error: true
+        run: python3 scripts/build_cache.py save-lang "${{ steps.keys.outputs.apps }}"
+      - name: Save language caches
+        if: ${{ !cancelled() && steps.new_lang.outputs.ready == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/reuse/lang
+          key: r5s-lang-v1-${{ inputs.profile }}-${{ steps.keys.outputs.apps }}-${{ steps.world.outcome == 'success' && 'ready' || format('partial-{0}-{1}', github.run_id, github.run_attempt) }}
       - name: Save compiler cache for retries
-        if: ${{ !cancelled() && (steps.prepare.outcome == 'success' || steps.prepare.outcome == 'failure') }}
+        if: ${{ !cancelled() && inputs.cache == 'auto' && steps.ccache.outputs.cache-hit != 'true' && (steps.prepare.outcome == 'success' || steps.prepare.outcome == 'failure') }}
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/src/.ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
+          key: r5s-2512-${{ inputs.profile }}-v2-${{ hashFiles('build/lock.json', 'build/src/.config') }}-${{ steps.world.outcome == 'success' && 'ready' || format('partial-{0}-{1}', github.run_id, github.run_attempt) }}

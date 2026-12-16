@@ -6,13 +6,55 @@ jobs=$(nproc)
 if (( $# == 0 )); then
   set -- download prepare world
 fi
+
+# Limit the diagnostic retry to the failed target. No clean between attempts.
+# Do not turn arbitrary build output into a shell command or make arguments.
+failed_package() {
+  local line dir
+  local pattern='^[[:space:]]*ERROR: (package/[-[:alnum:]_.+/]+)( \[host\])? failed to build( \(build variant: [-[:alnum:]_.+]+\))?\.$'
+  while IFS= read -r line; do
+    [[ $line =~ $pattern ]] || continue
+    dir=${BASH_REMATCH[1]}
+    [[ /$dir/ != */../* && /$dir/ != */./* && -f $dir/Makefile ]] || continue
+    if [[ -n ${BASH_REMATCH[2]} ]]; then dir+=/host; fi
+    printf '%s/compile\n' "$dir"
+    return
+  done < "$1"
+}
+
 for target in "$@"; do
   case "$target" in
     download|prepare|world) ;;
     *) echo "Unexpected build target: $target" >&2; exit 2 ;;
   esac
-  if ! make -j"$jobs" "$target"; then
+  log="../$target.log"
+  if ! make -j"$jobs" "$target" 2>&1 | tee "$log"; then
     df -h .
+    if [[ $target == prepare && ${REUSED_KIT:-} == true && -d ../before-kit ]]; then
+      echo "::warning::Retrying prepare without the restored toolchain"
+      python3 ../../scripts/build_cache.py reset-kit
+      if make -j"$jobs" prepare; then
+        df -h .
+        continue
+      fi
+    fi
+    if [[ $target == world ]]; then
+      package=$(failed_package "$log")
+      if [[ -n $package ]]; then
+        echo "::warning::Retrying $package in place with verbose diagnostics"
+        if [[ $package =~ ^package/feeds/packages/([-[:alnum:]_.+]+)/(host/)?compile$ &&
+              -f ../originals/${BASH_REMATCH[1]} ]]; then
+          python3 ../../scripts/build_cache.py reset-app "$package"
+          make -j1 "${package%/compile}/clean" V=s
+        fi
+        make -j1 "$package" V=s
+        echo "Resuming parallel world from the existing build tree"
+        if make -j"$jobs" world; then
+          df -h .
+          continue
+        fi
+      fi
+    fi
     echo "::warning::Retrying $target serially with verbose diagnostics"
     make -j1 "$target" V=s
   fi
