@@ -11,6 +11,7 @@ from common import (APK_BASE, BRANCH, BUILD, LOCK, ROOT, SRC, read_json, request
 GUARD = "/usr/libexec/r5s-docker-check || return 1"
 NO_RULE = "#!/bin/sh\nexit 0\n"
 CHINESE_DEFAULTS = "99-default-settings-chinese"
+FIREWALL_PATCH = "package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch"
 
 
 def run(*args, cwd=SRC):
@@ -57,6 +58,14 @@ def patch_default_mirror(text):
     # Change only the fresh-install fallback. Keep the user's UCI override and locale.
     return replace_once(text, r'^\tapk_mirror="https://mirrors\.vsean\.net/openwrt"$',
                         f'\tapk_mirror="{APK_BASE}"')
+
+
+def patch_flow_offloading(text):
+    # Change the factory config only. Never overwrite a restored firewall on boot.
+    software = "+\toption flow_offloading\t1\n"
+    hardware = "+\toption flow_offloading_hw\t"
+    return replace_once(text, "^" + re.escape(software + hardware + "1") + "$",
+                        software + hardware + "0")
 
 
 def patch_recipe(text, entry):
@@ -152,6 +161,8 @@ def main():
     fetch(SRC, *official["immortalwrt"])
     defaults = SRC / "package/emortal/default-settings/files" / CHINESE_DEFAULTS
     defaults.write_text(patch_default_mirror(defaults.read_text()))
+    firewall = SRC / FIREWALL_PATCH
+    firewall.write_text(patch_flow_offloading(firewall.read_text()))
     feeds = {n: spec for n, spec in official.items() if n != "immortalwrt"}
     (SRC / "feeds.conf").write_text("".join(
         f"src-git {name} {url(repo)}^{rev}\n" for name, (repo, rev) in feeds.items()

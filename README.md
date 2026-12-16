@@ -2,7 +2,7 @@
 
 使用 [ImmortalWrt 25.12 维护分支](https://github.com/immortalwrt/immortalwrt/tree/openwrt-25.12)的完整源码，目标为 `friendlyarm_nanopi-r5s`，架构为 `rockchip/armv8`。功能选择参考 [JackyLee 的 Rockchip 构建脚本](https://github.com/JackyLeeGM/OpenWrt_RockChip/blob/master/rockchip/build25.sh)。仓库只包含通用配方、检查和首次启动脚本。
 
-> 首版配方尚待真实编译、备用介质试机和升级回退验证。不要将工作流成功视为保留数据的保证。
+> 请以对应提交的编译和镜像验收结果为准。备用介质试机和升级回退仍需单独验证，工作流成功不能保证保留数据。
 
 ## 手动运行
 
@@ -27,6 +27,7 @@
 - 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。Tailscale 选用社区界面，Aurora 与 Bootstrap 一并提供。
 - 以 [25.12 的 Docker 配方](https://github.com/immortalwrt/packages/tree/openwrt-25.12/utils/dockerd)为基础，配套选择 Docker CLI / Engine 29.7.2、containerd 2.3.3、runc 1.4.3、tini 0.19.0，保留上游依赖版本及 Git 提交校验。Smart 核心来自 [OpenClash](https://github.com/vernesong/OpenClash)，下载后检查 SHA-256 和 AArch64 ELF 文件头。
 - 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
+- 两版出厂默认开启软件流量卸载（`flow_offloading=1`），关闭硬件流量卸载（`flow_offloading_hw=0`）。构建会从镜像内的 `/etc/config/firewall` 读取并核对这两项，结果写入 `verification.json` 的 `firewall_defaults`。保留或恢复旧防火墙配置时，实际开关以旧配置为准。
 - 不在公开仓库、Actions 输入、日志或产物中放入路由器备份、完整 UCI 配置、密钥、订阅、拨号信息、数据盘 UUID 或业务文件。第三方软件包含预编译组件，分发前应自行核对各自许可。
 
 ## 设备端 APK 软件源
@@ -40,6 +41,8 @@ cat /etc/apk/repositories.d/*.list
 uci -q get 'system.@imm_init[0].apk_mirror'
 apk update
 ```
+
+构建机还会把已核对的源列表、公钥及架构复制到空目录，用本次编译的主机版 APK 执行 `apk update`。结果单列在 `host_apk_update` 中。镜像内文件或公钥不匹配时验收失败，在线测试超时或索引未获确认时单独告警。构建机的网络结果不能代表路由器实际线路。
 
 换源时只替换 ImmortalWrt 仓库的站点前缀，保留版本、架构和索引路径。不要混入 OpenWrt 或旧版 opkg 仓库。自编内核使用同一次编译的模块，避免在缺少对应 ABI 的情况下强制安装官方模块。不要用全量升级覆盖定制的 Docker 运行时和启动检查。
 

@@ -92,6 +92,58 @@ def check_repositories(cat, profile):
             "public_key_sha256": {name: APK_KEYS[name] for name in keys}}
 
 
+def probe_apk(cat, repositories):
+    """Exercise the verified indexes with the build's host apk in a fresh root."""
+    urls = repositories["distfeeds"] + repositories["compat"]
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        (root / "lib/apk/db").mkdir(parents=True)
+        (root / "etc/apk/keys").mkdir(parents=True)
+        (root / "etc/apk/repositories.d").mkdir()
+        (root / "etc/apk/world").touch()
+        files = ["arch", "repositories.d/distfeeds.list", "repositories.d/customfeeds.list"]
+        if repositories["compat"]:
+            files.append("repositories.d/compat.list")
+        files.extend("keys/" + name for name in repositories["public_key_sha256"])
+        for name in files:
+            path = "etc/apk/" + name
+            (root / path).write_bytes(cat(path))
+        require((root / "etc/apk/arch").read_text().strip() == APK_ARCH, "Wrong APK architecture")
+        try:
+            run = subprocess.run([SRC / "staging_dir/host/bin/apk", "--root", root,
+                                  "--timeout", "15", "update"],
+                                 capture_output=True, text=True, errors="replace", timeout=120)
+        except subprocess.TimeoutExpired:
+            print("::warning::Host apk update timed out. Recheck live mirrors.")
+            return {"status": "timeout"}
+    # An outage cannot invalidate an offline image. Keep it visible in the report.
+    missing = [url for url in urls if f"[{url}]" not in run.stdout]
+    ok = run.returncode == 0 and not missing
+    if not ok:
+        print(f"::warning::Host apk update exited {run.returncode}. Unconfirmed: {missing}")
+        for line in run.stderr.splitlines()[:12]:
+            print("apk:", line[:300])
+    else:
+        print(f"Host apk update verified {len(urls)} signed indexes.")
+    return {"status": "ok" if ok else "warning", "exit_code": run.returncode,
+            "confirmed_count": len(urls) - len(missing), "unconfirmed": missing}
+
+
+def check_firewall(text):
+    sections = re.split(r"(?m)^[ \t]*config[ \t]+", text.replace("'", "").replace('"', ""))[1:]
+    defaults = one((s for s in sections if re.match(r"defaults\b", s)), "firewall defaults section")
+    offload = {}
+    for name, expected in (("flow_offloading", "1"), ("flow_offloading_hw", "0")):
+        values = re.findall(rf"(?m)^[ \t]*option[ \t]+{name}[ \t]+([^#\n]*)", defaults)
+        value = one(values, name).strip()
+        require(value == expected, f"Expected {name}={expected}, got {value}")
+        offload[name] = int(value)
+    require(any(z.startswith("zone") and re.search(r"(?m)^\s*option\s+name\s+wan\s*$", z)
+                and re.search(r"(?m)^\s*option\s+input\s+REJECT\s*$", z) for z in sections),
+            "Check default WAN input policy")
+    return offload
+
+
 def check_root(raw, profile, selection):
     def cat(path):
         return subprocess.check_output(["unsquashfs", "-offset", str(PARTS[1][0] * SECTOR),
@@ -107,12 +159,9 @@ def check_root(raw, profile, selection):
                 "Unexpected LinkEase firewall defaults")
     digest = hashlib.sha256(cat("etc/openclash/core/clash_meta")).hexdigest()
     require(digest == selection["smart_binary_sha256"], "Smart core in image does not match")
-    firewall = cat("etc/config/firewall").decode().replace("'", "").replace('"', "")
-    zones = re.split(r"(?m)^config\s+", firewall)
-    require(any(z.startswith("zone") and re.search(r"(?m)^\s*option\s+name\s+wan\s*$", z)
-                and re.search(r"(?m)^\s*option\s+input\s+REJECT\s*$", z) for z in zones),
-            "Check default WAN input policy")
-    return check_repositories(cat, profile)
+    offload = check_firewall(cat("etc/config/firewall").decode())
+    repositories = check_repositories(cat, profile)
+    return repositories, offload, probe_apk(cat, repositories)
 
 
 def one(items, label):
@@ -192,7 +241,7 @@ def main():
         with image.open("rb") as stream, raw.open("w+b") as f:
             length = unpack(stream, f)
             check_layout(f)
-        repositories = check_root(raw, profile, selection)
+        repositories, offload, probe = check_root(raw, profile, selection)
     installed = check_manifest(manifest.read_text(), profile, read_json(BUILD / "lock.json")["runtime"])
     modules = check_kmods(target, installed)
     OUT.mkdir()
@@ -216,6 +265,8 @@ def main():
         "dropbear": installed["dropbear"], "verified_module_count": len(modules),
         "package_count": len(installed), "profile": profile,
         "apk_repositories": repositories,
+        "host_apk_update": probe,
+        "firewall_defaults": offload,
     }
     write_json(OUT / "verification.json", summary)
     checksums = "".join(f"{sha256(p)}  {p.name}\n" for p in sorted(OUT.iterdir()))

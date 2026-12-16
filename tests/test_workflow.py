@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -76,6 +77,19 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.validate_config(config.replace(key, ""), "extended")
 
+    def test_factory_flow_offloading(self):
+        upstream = ("@@ -5,6 +5,10 @@ config defaults\n"
+                    "+\toption flow_offloading\t1\n"
+                    "+\toption flow_offloading_hw\t1\n"
+                    "+\toption fullcone\t\t1\n"
+                    "+\toption fullcone6\t0\n")
+        patched = prepare.patch_flow_offloading(upstream)
+        self.assertEqual(patched, upstream.replace("flow_offloading_hw\t1", "flow_offloading_hw\t0"))
+        for unexpected in (patched, upstream + upstream, upstream.replace("flow_offloading\t1",
+                                                                          "flow_offloading\t0")):
+            with self.assertRaises(ValueError):
+                prepare.patch_flow_offloading(unexpected)
+
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"
         self.assertEqual({f.relative_to(overlay).as_posix() for f in overlay.rglob("*") if f.is_file()},
@@ -99,6 +113,20 @@ class RecipeTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_firewall_defaults(self):
+        software = "\toption flow_offloading\t1\n"
+        hardware = "\toption flow_offloading_hw\t0\n"
+        wan = "config zone\n\toption name 'wan'\n\toption input REJECT\n"
+        config = "config defaults\n" + software + hardware + wan
+        self.assertEqual(verify.check_firewall(config),
+                         {"flow_offloading": 1, "flow_offloading_hw": 0})
+        for broken in (config.replace(software, "# " + software), config.replace("1", "0"),
+                       config.replace("0", "1"), config.replace(hardware, "") + hardware,
+                       config.replace(software, software * 2), config + "config defaults\n",
+                       config.replace("REJECT", "ACCEPT")):
+            with self.assertRaises(ValueError):
+                verify.check_firewall(broken)
+
     def test_apk_repositories(self):
         root = "https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT"
         urls = [root + "/targets/rockchip/armv8/packages/packages.adb"]
@@ -129,6 +157,41 @@ class ImageTests(unittest.TestCase):
                 with patch.dict(files, {name: b"unexpected"}):
                     with self.assertRaises(ValueError):
                         verify.check_repositories(read, "extended")
+
+    def test_host_apk_probe(self):
+        files = {"arch": b"aarch64_generic\n", "distfeeds.list": b"https://a/packages.adb\n",
+                 "customfeeds.list": b"# empty\n", "compat.list": b"https://b/packages.adb\n",
+                 "key.pem": b"public key"}
+        repo = {"distfeeds": ["https://a/packages.adb"], "compat": ["https://b/packages.adb"],
+                "public_key_sha256": {"key.pem": "checked"}}
+        urls = repo["distfeeds"] + repo["compat"]
+
+        def read(path):
+            return files[Path(path).name]
+
+        def update(args, **kwargs):
+            root = args[2]
+            self.assertEqual(args[0].name, "apk")
+            self.assertEqual(args[1], "--root")
+            self.assertEqual(args[-1], "update")
+            self.assertNotIn("--allow-untrusted", args)
+            self.assertTrue((root / "lib/apk/db").is_dir())
+            self.assertEqual((root / "etc/apk/keys/key.pem").read_bytes(), files["key.pem"])
+            self.assertEqual((root / "etc/apk/repositories.d/compat.list").read_bytes(),
+                             files["compat.list"])
+            return subprocess.CompletedProcess(args, 0, "".join(f"[{url}]\n" for url in urls), "")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(verify, "BUILD", Path(tmp)), \
+                patch("subprocess.run") as run, patch("builtins.print"):
+            run.side_effect = update
+            self.assertEqual(verify.probe_apk(read, repo)["confirmed_count"], 2)
+            self.assertFalse(list(Path(tmp).iterdir()))
+            urls.pop()
+            self.assertEqual(verify.probe_apk(read, repo)["unconfirmed"], repo["compat"])
+            run.side_effect = subprocess.TimeoutExpired("apk", 120)
+            self.assertEqual(verify.probe_apk(read, repo)["status"], "timeout")
+            with patch.dict(files, {"arch": b"x86_64\n"}), self.assertRaises(ValueError):
+                verify.probe_apk(read, repo)
 
     @staticmethod
     def mbr():
