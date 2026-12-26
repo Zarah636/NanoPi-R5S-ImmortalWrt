@@ -211,6 +211,13 @@ def main():
     run("./scripts/feeds", "update", "-a")
     for name, (_, rev) in feeds.items():
         require(git("rev-parse", "HEAD", cwd=SRC / "feeds" / name) == rev, f"Wrong feed {name}")
+    node = SRC / "feeds/packages/lang/node/node/Makefile"
+    recipe = node.read_text()
+    recipe = replace_once(recipe, r'^NODEJS_BIN:=node-v\$\(PKG_VERSION\)-linux-x64\.tar\.gz$',
+                          'NODEJS_BIN:=node-v$(PKG_VERSION)-linux-arm64.tar.gz')
+    recipe = replace_once(recipe, r'^NODEJS_BIN_SUM:=361718c444e49af2ca5a110c83ba6a8901143f23ab285ebbef0341f391f482a9$',
+                          'NODEJS_BIN_SUM:=95c264150aceb7f3437a29fd6984924f5f8d1511ea3cbd6c508b83f6c555dae2')
+    node.write_text(recipe)
     patch_runtime(SRC / "feeds/packages/utils", lock["runtime"])
     if args.profile == "extended":
         configure_openvpn(SRC / "feeds")

@@ -88,6 +88,16 @@ jobs:
         run: |
           grep -Fx 'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="/tmp/r5s-go-bootstrap"' build/src/.config
           grep -Fx '# CONFIG_GOLANG_BUILD_BOOTSTRAP is not set' build/src/.config
+      - name: Verify ARM64 Node bootstrap
+        run: |
+          ! grep -Eq '^CONFIG_NODEJS_(22|26)=y$' build/src/.config
+          mkdir -p build/src/dl /tmp/r5s-node
+          archive=build/src/dl/node-v24.22.2-linux-arm64.tar.gz
+          curl -fLsS --retry 3 https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-arm64.tar.gz -o "$archive"
+          echo "95c264150aceb7f3437a29fd6984924f5f8d1511ea3cbd6c508b83f6c555dae2  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C /tmp/r5s-node --strip-components=1
+          test "$(/tmp/r5s-node/bin/node -p process.arch)" = arm64
+          /tmp/r5s-node/bin/node /tmp/r5s-node/lib/node_modules/npm/bin/npm-cli.js --version
       - name: Identify reusable inputs
         id: keys
         if: inputs.cache == 'auto'
