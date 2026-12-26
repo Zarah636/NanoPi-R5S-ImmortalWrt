@@ -26,8 +26,8 @@ on:
         description: auto 复用已完成的编译结果，clean 本轮跳过所有跨任务缓存读写
         type: choice
         required: true
-        default: auto
-        options: [auto, clean]
+        default: clean
+        options: [clean]
 
 permissions:
   contents: read
@@ -53,9 +53,9 @@ jobs:
           for file in overlay/usr/libexec/* overlay/etc/uci-defaults/*; do dash -n "$file"; done
 
   build:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'build' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'build' && github.ref == 'refs/heads/codex/arm64-build-test'
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 350
     env:
       PROFILE: ${{ inputs.profile }}

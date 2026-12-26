@@ -3,8 +3,8 @@ set -euo pipefail
 
 # These are preinstalled SDKs on a disposable, standard GitHub Ubuntu VM.
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_KIND:-}" == github-hosted &&
-   "${ImageOS:-}" == ubuntu24 && "${RUNNER_ARCH:-}" == X64 ]] || {
-  echo 'Only supported on a GitHub-hosted Ubuntu 24.04 x64 runner.' >&2
+   "${ImageOS:-}" == ubuntu24 && "${RUNNER_ARCH:-}" == ARM64 ]] || {
+  echo 'Only supported on a GitHub-hosted Ubuntu 24.04 ARM64 runner.' >&2
   exit 1
 }
 df -h .
@@ -24,8 +24,8 @@ apt=(sudo apt-get -o Acquire::Retries=3 -o "Dir::Etc::sourcelist=$ubuntu_sources
 "${apt[@]}" install -y --no-install-recommends \
   ack antlr3 asciidoc autoconf automake autopoint bc binutils bison build-essential \
   bzip2 ccache clang-18 cmake cpio curl device-tree-compiler dwarves ecj fastjar \
-  flex gawk gettext gcc-multilib g++-multilib git gperf help2man intltool \
-  lib32gcc-s1 libc6-dev-i386 libclang-18-dev libelf-dev libglib2.0-dev \
+  flex gawk gettext git gperf help2man intltool \
+  libclang-18-dev libelf-dev libglib2.0-dev \
   libgmp-dev libgnutls28-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
   libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev lld-18 llvm-18 \
   genisoimage ninja-build p7zip-full patch pkgconf python3 python3-setuptools \
