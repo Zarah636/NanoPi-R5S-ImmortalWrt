@@ -2,8 +2,10 @@
 set -euo pipefail
 
 # These are preinstalled SDKs on a disposable, standard GitHub Ubuntu VM.
+source /etc/os-release
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_KIND:-}" == github-hosted &&
-   "${ImageOS:-}" == ubuntu24 && "${RUNNER_ARCH:-}" == ARM64 ]] || {
+   "${ID:-}" == ubuntu && "${VERSION_ID:-}" == 24.04 &&
+   "${RUNNER_ARCH:-}" == ARM64 && "$(uname -m)" == aarch64 ]] || {
   echo 'Only supported on a GitHub-hosted Ubuntu 24.04 ARM64 runner.' >&2
   exit 1
 }
