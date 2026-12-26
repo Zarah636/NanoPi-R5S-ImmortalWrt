@@ -71,8 +71,23 @@ jobs:
         env:
           RUNNER_KIND: ${{ runner.environment }}
         run: bash scripts/runner.sh
+      - name: Install ARM64 Go bootstrap
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Set up external Go bootstrap
+        run: |
+          test "$(go env GOOS)" = linux
+          test "$(go env GOARCH)" = arm64
+          ln -s "$(go env GOROOT)" /tmp/r5s-go-bootstrap
+          /tmp/r5s-go-bootstrap/bin/go version
       - name: Resolve sources and validate configuration
         run: python3 scripts/prepare.py "$PROFILE" "$SOURCE"
+      - name: Verify external Go bootstrap configuration
+        run: |
+          grep -Fx 'CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT="/tmp/r5s-go-bootstrap"' build/src/.config
+          grep -Fx '# CONFIG_GOLANG_BUILD_BOOTSTRAP is not set' build/src/.config
       - name: Identify reusable inputs
         id: keys
         if: inputs.cache == 'auto'
