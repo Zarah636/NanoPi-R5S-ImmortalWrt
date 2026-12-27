@@ -9,6 +9,7 @@ BUILD = ROOT / "build"
 SRC = BUILD / "src"
 CONFIG = ROOT / "config"
 LOCK = CONFIG / "sources.lock.json"
+EDITION = "base"
 PROFILE = "friendlyarm_nanopi-r5s"
 DEVICE = "friendlyarm,nanopi-r5s"
 TARGET = "rockchip/armv8"
@@ -37,11 +38,10 @@ def write_json(path, data):
 
 
 def packages(profile):
-    require(profile in ("base", "extended"), "Invalid profile")
+    require(profile == EDITION, "Invalid profile")
     names = []
-    for part in (["base", "extended"] if profile == "extended" else ["base"]):
-        for line in (CONFIG / (part + ".packages")).read_text().splitlines():
-            names.extend(line.partition("#")[0].split())
+    for line in (CONFIG / "base.packages").read_text().splitlines():
+        names.extend(line.partition("#")[0].split())
     require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", n) for n in names), "Invalid package name")
     require(len(names) == len(set(names)), "Duplicate package")
     return sorted(names)
@@ -68,8 +68,6 @@ def validate_config(text, profile):
         "CONFIG_KERNEL_MEMCG=y", "CONFIG_KERNEL_SECCOMP=y",
     }
     needed.update(f"CONFIG_FEED_{name}=y" for name in APK_FEEDS)
-    if profile == "extended":
-        needed.update({"CONFIG_KERNEL_DEBUG_INFO_BTF=y", "CONFIG_KERNEL_BPF_EVENTS=y"})
     needed.update(f"CONFIG_PACKAGE_{n}=y" for n in packages(profile))
     missing = sorted(needed - lines)
     forbidden = sorted(line for line in lines if line in {

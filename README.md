@@ -11,7 +11,7 @@
 | 参数 | 默认值 | 作用 |
 | --- | --- | --- |
 | `mode` | `check` | 仅用离线样例检查配方、分区、版本匹配及 Docker 保护。选择 `build` 并通过检查后才会下载源码、解析配置和编译 |
-| `profile` | `extended` | 扩展版。选择 `base` 可先排查主路由、存储和容器依赖 |
+| `profile` | `base` | `main` 固定为标准版。个人定制内容维护在 `extended` 分支 |
 | `source` | `locked` | 按 [sources.lock.json](config/sources.lock.json) 固定源码。`latest` 在任务开始时解析主仓库及五个 feed 的 `openwrt-25.12` 分支，并记录实际提交。第三方包、Smart 核心和 Docker 版本约束仍固定 |
 | `cache` | `auto` | 复用并保存可用的编译缓存。`clean` 仅在本轮禁用跨任务缓存读写，仍保留任务内重试 |
 
@@ -25,7 +25,7 @@
 | --- | --- |
 | 主机工具、交叉编译器 | 主仓库提交、展开配置、方案、构建路径和运行环境指纹一致。准备阶段成功后立即保存。恢复时核对目录摘要、完成标记和 GCC 目标架构。内核继续由当前源码构建 |
 | Rust、Go 引导工具、Go 1.26 和 1.27 | 额外核对本轮实际解析的版本锁及相关包配方。逐个复用完成的编译结果，继续执行原来的安装步骤 |
-| 部分大型程序 | 同样逐项检查完成标记、ARM64 文件和摘要。目前涵盖 Dufs、Shadowsocks Rust、Tailscale、OpenList、Xray、sing-box 完整版和 Docker Compose。所有 APK 都由本轮流程打包 |
+| 部分大型程序 | 同样逐项检查完成标记、ARM64 文件和摘要。标准版只保留基础路由、存储和容器所需包。所有 APK 都由本轮流程打包 |
 | C/C++、Go 编译对象与依赖 | `ccache` 按方案回查旧缓存，由编译器缓存判断命中。Go 对象只在对应输入匹配时恢复。Go 模块和 Cargo 下载文件可在同方案跨版本复用。限制缓存体积，避免重复保存相同的完整结果 |
 
 同一次任务内，`world` 失败时优先用单线程详细日志重试报错包。若该包用了缓存程序，先恢复原配方并只清理该包。成功后重新并行执行 `world`，无法识别具体包时保留原来的串行诊断。持续失败会让任务报错，便于定位原因。
@@ -38,20 +38,20 @@
 
 | 方案 | 显式选择的功能 |
 | --- | --- |
-| [基础版](config/base.packages) | R8125、PPPoE、IPv6、firewall4、dnsmasq-full、nftables、TUN、TProxy、WireGuard、LuCI 中文和 Bootstrap、TTYD、OpenClash 与 Smart 核心、Docker、Compose、DockerMan、Samba4、DiskMan、ext4 和 F2FS |
-| [扩展版增量](config/extended.packages) | Aurora、iStore、QuickStart、易有云、FloatIP、Bandix、Dufs、FileBrowser Go、FileManager、OpenList、USB 打印、WOL、UPnP、OpenVPN、Tailscale Community、HomeProxy、PassWall、dae、daed、Nikki、RAID 及部分无线驱动 |
+| [标准版](config/base.packages) | R8125、PPPoE、IPv6、firewall4、dnsmasq-full、nftables、TUN、TProxy、WireGuard、LuCI 中文和 Bootstrap、TTYD、OpenClash 与 Smart 核心、Docker、Compose、DockerMan、Samba4、DiskMan、ext4 和 F2FS |
+| [个人扩展版](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/tree/extended) | 另行维护 Aurora、iStore、QuickStart、ACME 及其他个人插件，不进入 `main` 标准版 |
 
 - 两版均使用 APK 和 [设备配置](config/r5s.config)。编译前检查配置展开结果，编译后逐项核对镜像清单。必须包缺失时任务失败。安装的服务仍需逐项配置，不要同时开启多个会接管路由或 DNS 的服务。
-- 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。Tailscale 选用社区界面，Aurora 与 Bootstrap 一并提供。
+- 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。
 - 以 [25.12 的 Docker 配方](https://github.com/immortalwrt/packages/tree/openwrt-25.12/utils/dockerd)为基础，配套选择 Docker CLI / Engine 29.7.2、containerd 2.3.3、runc 1.4.3、tini 0.19.0，保留上游依赖版本及 Git 提交校验。Smart 核心来自 [OpenClash](https://github.com/vernesong/OpenClash)，下载后检查 SHA-256 和 AArch64 ELF 文件头。
 - 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
 - 两版出厂默认开启软件流量卸载（`flow_offloading=1`），关闭硬件流量卸载（`flow_offloading_hw=0`）。构建会从镜像内的 `/etc/config/firewall` 读取并核对这两项，结果写入 `verification.json` 的 `firewall_defaults`。保留或恢复旧防火墙配置时，实际开关以旧配置为准。
-- 扩展版保留 OpenVPN 的两个 LuCI 界面。仅由 `openvpn-openssl` 安装 `/etc/config/openvpn`，使用默认关闭的 `myvpn` 服务端模板。首次启动不自动生成证书、修改网络和防火墙或开放 WAN 端口。使用前须自行配置证书、接口、路由和防火墙。
+- 标准版不预装 ACME、OpenVPN 或第三方存储插件。需要这些功能时使用 `extended` 分支，并在首次启动前自行核对证书、接口、路由和防火墙。
 - 不在公开仓库、Actions 输入、日志或产物中放入路由器备份、完整 UCI 配置、密钥、订阅、拨号信息、数据盘 UUID 或业务文件。第三方软件包含预编译组件，分发前应自行核对各自许可。
 
 ## 设备端 APK 软件源
 
-全新安装默认直接使用 [ImmortalWrt 25.12-SNAPSHOT](https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/)，保留中文环境及手动设置镜像的能力。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。扩展版另外保留 iStore 的 `compat.list` 与对应公钥。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
+全新安装默认直接使用 [ImmortalWrt 25.12-SNAPSHOT](https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/)，保留中文环境及手动设置镜像的能力。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
 
 验收从成品读取源列表、首次启动脚本与软件源公钥，结果写入 `verification.json` 的 `apk_repositories`。源码锁不冻结在线仓库。升级时原有的 `opkg_mirror` 或 `apk_mirror` 设置可能改变实际地址，首次启动后可查看下列输出核对。
 
@@ -67,7 +67,7 @@ apk update
 
 ## 产物及验收
 
-使用 [GitHub 托管 Ubuntu 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)和 350 分钟的编译任务上限。仅在临时托管机清理指定预装 SDK，安装依赖后剩余不足 30 GiB 时停止。扩展版首次编译仍可能受磁盘、下载速度或[作业时间限制](https://docs.github.com/en/actions/reference/limits)影响。`scripts/runner.sh` 专用于托管运行器，勿在个人电脑或服务器执行。
+使用 [GitHub 托管 Ubuntu 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)和 350 分钟的编译任务上限。仅在临时托管机清理指定预装 SDK，安装依赖后剩余不足 30 GiB 时停止。首次编译仍可能受磁盘、下载速度或[作业时间限制](https://docs.github.com/en/actions/reference/limits)影响。`scripts/runner.sh` 专用于托管运行器，勿在个人电脑或服务器执行。
 
 成功后从该次任务的 Artifacts 下载附件，默认保留 7 天。解压后在目录内运行 `sha256sum -c SHA256SUMS`。校验涵盖下列文件。
 

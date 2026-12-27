@@ -5,11 +5,10 @@ import shutil
 import subprocess
 import tarfile
 
-from common import (APK_BASE, BRANCH, BUILD, LOCK, ROOT, SRC, read_json, requested_config,
+from common import (APK_BASE, BRANCH, BUILD, EDITION, LOCK, ROOT, SRC, read_json, requested_config,
                     require, sha256, validate_config, version_tuple, write_json)
 
 GUARD = "/usr/libexec/r5s-docker-check || return 1"
-NO_RULE = "#!/bin/sh\nexit 0\n"
 CHINESE_DEFAULTS = "99-default-settings-chinese"
 FIREWALL_PATCH = "package/network/config/firewall4/patches/001-firewall4-add-support-for-fullcone-nat.patch"
 NRI_INFO = "vendor/github.com/containerd/nri/pkg/version/info/none"
@@ -34,9 +33,8 @@ def resolve(mode):
         for repo in lock["official"].values():
             head = git("ls-remote", "--exit-code", "--refs", url(repo[0]), f"refs/heads/{BRANCH}")
             repo[1] = head.split()[0]
-    for group in ("official", "extra"):
-        for entry in lock[group].values():
-            require(re.fullmatch("[a-f0-9]{40}", entry[1]), "Invalid source revision")
+    for entry in lock["official"].values():
+        require(re.fullmatch("[a-f0-9]{40}", entry[1]), "Invalid source revision")
     return lock
 
 
@@ -119,49 +117,6 @@ def patch_runtime(utils, runtime):
     init.write_text(guard_init(init.read_text()))
 
 
-def configure_openvpn(feeds):
-    # Both APKs ship /etc/config/openvpn. Keep the daemon as sole owner and
-    # supply the disabled instance expected by the server UI and client export.
-    app = feeds / "luci/applications/luci-app-openvpn-server/root/etc"
-    template = app / "config/openvpn"
-    defaults = app / "uci-defaults/openvpn"
-    daemon = feeds / "packages/net/openvpn/files/openvpn.config"
-    for path in (template, defaults, daemon):
-        require(path.is_file() and not path.is_symlink(), f"Review OpenVPN input: {path}")
-    require("set firewall.openvpn.target='ACCEPT'" in defaults.read_text(),
-            "Review OpenVPN first-boot behavior")
-    require("config openvpn sample_server" in daemon.read_text(), "Review OpenVPN sample config")
-    config = template.read_text()
-    check_openvpn(config)
-    template.replace(daemon)
-    # Leave firewall, network and certificate setup to the administrator.
-    defaults.write_text(NO_RULE)
-
-
-def check_openvpn(text):
-    config = [s.split("#", 1)[0].replace("'", "").replace('"', "").split()
-              for s in text.splitlines()]
-    sections = [s for s in config if s[:1] == ["config"]]
-    switches = [s for s in config if s[:2] in (["option", "enable"], ["option", "enabled"])]
-    require(sections == [["config", "openvpn", "myvpn"]] and switches == [["option", "enabled", "0"]],
-            "Check disabled myvpn template")
-
-
-def add_extras(extras):
-    target = SRC / "package/r5s"
-    for label, (repo, revision, dirs) in extras.items():
-        tree = BUILD / "extra" / label
-        fetch(tree, repo, revision)
-        for subdir, name in dirs.items():
-            origin = tree / subdir
-            require((origin / "Makefile").is_file(), f"Missing {repo}/{subdir}")
-            shutil.copytree(origin, target / name, symlinks=True,
-                            ignore=shutil.ignore_patterns(".git", ".github"))
-    script = target / "linkease-common-bin/files/linkease-fw.uci-default"
-    require(script.is_file() and not script.is_symlink(), "Check LinkEase defaults")
-    script.write_text(NO_RULE)
-
-
 def install_overlay(smart):
     files = SRC / "files"
     for rel in ("usr/libexec/r5s-docker-check", "etc/uci-defaults/zzz-r5s"):
@@ -190,7 +145,7 @@ def install_overlay(smart):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["base", "extended"])
+    parser.add_argument("profile", choices=[EDITION])
     parser.add_argument("source", choices=["locked", "latest"])
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
@@ -212,16 +167,13 @@ def main():
     for name, (_, rev) in feeds.items():
         require(git("rev-parse", "HEAD", cwd=SRC / "feeds" / name) == rev, f"Wrong feed {name}")
     patch_runtime(SRC / "feeds/packages/utils", lock["runtime"])
-    if args.profile == "extended":
-        configure_openvpn(SRC / "feeds")
-        add_extras(lock["extra"])
     run("./scripts/feeds", "update", "-i", "packages")
     run("./scripts/feeds", "install", "-a")
     smart_hash = install_overlay(lock["smart"])
     write_json(BUILD / "selection.json", {
         "profile": args.profile, "source": args.source, "recipe": git("rev-parse", "HEAD"),
         "smart_binary_sha256": smart_hash,
-        "extras_used": sorted(lock["extra"]) if args.profile == "extended" else [],
+        "extras_used": [],
     })
     config = SRC / ".config"
     config.write_text(requested_config(args.profile))

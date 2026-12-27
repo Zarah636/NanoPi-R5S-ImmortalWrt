@@ -22,7 +22,7 @@ class RecipeTests(unittest.TestCase):
         workflow = (c.ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
         triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
-        self.assertIn("default: check", triggers.split("      profile:")[0])
+        self.assertIn("default: check", triggers.split("      source:")[0])
         self.assertIn("inputs.mode == 'build'", workflow)
         self.assertNotIn("write-all", workflow)
         self.assertNotIn(": write", workflow)
@@ -40,27 +40,14 @@ class RecipeTests(unittest.TestCase):
             self.assertRegex(entry[1], "^[a-f0-9]{64}$")
         self.assertRegex(lock["smart"]["sha256"], "^[a-f0-9]{64}$")
         self.assertRegex(lock["smart"]["url"], r"/[a-f0-9]{40}/master/smart/")
-        self.assertLess(set(c.packages("base")), set(c.packages("extended")))
-        for profile in ("base", "extended"):
-            config = c.requested_config(profile)
-            c.validate_config(config, profile)
-            for key in ("CONFIG_PACKAGE_dockerd=y", "CONFIG_TARGET_ROOTFS_PARTSIZE=2048",
-                        "CONFIG_PACKAGE_tar=y", "CONFIG_PACKAGE_xz-utils=y",
-                        "CONFIG_PACKAGE_TAR_XZ=y", "CONFIG_PACKAGE_TAR_GZIP=y"):
-                with self.assertRaises(ValueError):
-                    c.validate_config(config.replace(key, ""), profile)
-
-    def test_extended_defconfig_prerequisites(self):
-        config = c.requested_config("extended")
-        disabled = "# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set"
-        self.assertIn(disabled, config.splitlines())
-        for key in ("CONFIG_KERNEL_DEBUG_INFO_BTF=y", "CONFIG_PACKAGE_luci-app-store=y",
-                    "CONFIG_PACKAGE_luci-app-quickstart=y"):
+        profile = c.EDITION
+        config = c.requested_config(profile)
+        c.validate_config(config, profile)
+        for key in ("CONFIG_PACKAGE_dockerd=y", "CONFIG_TARGET_ROOTFS_PARTSIZE=2048",
+                    "CONFIG_PACKAGE_tar=y", "CONFIG_PACKAGE_xz-utils=y",
+                    "CONFIG_PACKAGE_TAR_XZ=y", "CONFIG_PACKAGE_TAR_GZIP=y"):
             with self.assertRaises(ValueError):
-                c.validate_config(config.replace(key, ""), "extended")
-        with self.assertRaises(ValueError):
-            c.validate_config(config.replace(disabled, "CONFIG_KERNEL_DEBUG_INFO_REDUCED=y"),
-                              "extended")
+                c.validate_config(config.replace(key, ""), profile)
 
     def test_first_boot_mirror(self):
         upstream = ('apk_mirror="$(uci -q get system.@imm_init[0].apk_mirror)"\n'
@@ -71,11 +58,11 @@ class RecipeTests(unittest.TestCase):
         for unexpected in (patched, upstream + upstream):
             with self.assertRaises(ValueError):
                 prepare.patch_default_mirror(unexpected)
-        config = c.requested_config("extended")
+        config = c.requested_config(c.EDITION)
         for key in ("CONFIG_PACKAGE_openwrt-keyring=y", "CONFIG_SIGNED_PACKAGES=y",
                     "CONFIG_FEED_luci=y", "# CONFIG_FEED_video is not set"):
             with self.assertRaises(ValueError):
-                c.validate_config(config.replace(key, ""), "extended")
+                c.validate_config(config.replace(key, ""), c.EDITION)
 
     def test_factory_flow_offloading(self):
         upstream = ("@@ -5,6 +5,10 @@ config defaults\n"
@@ -103,33 +90,6 @@ class RecipeTests(unittest.TestCase):
         for unexpected in (rest, old + old):
             with self.assertRaises(ValueError):
                 prepare.include_nri_info(unexpected)
-
-    def test_openvpn_config_owner(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            feeds = Path(tmp)
-            app = feeds / "luci/applications/luci-app-openvpn-server/root/etc"
-            template = app / "config/openvpn"
-            defaults = app / "uci-defaults/openvpn"
-            daemon = feeds / "packages/net/openvpn/files/openvpn.config"
-            for path in (template, defaults, daemon):
-                path.parent.mkdir(parents=True)
-            original = "config openvpn sample_server\n\toption enabled 0\n"
-            daemon.write_text(original)
-            defaults.write_text("set firewall.openvpn.target='ACCEPT'\n")
-            config = "config openvpn 'myvpn'\n\toption enabled '0'\n\toption dev 'tun'\n"
-            for bad in (config.replace("'0'", "'1'"), config + "option enable 1\n",
-                        config.replace("myvpn", "other"), config + original):
-                template.write_text(bad)
-                with self.assertRaises(ValueError):
-                    prepare.configure_openvpn(feeds)
-                self.assertEqual(daemon.read_text(), original)
-            template.write_text(config)
-            prepare.configure_openvpn(feeds)
-            self.assertFalse(template.exists())
-            self.assertEqual(daemon.read_text(), config)
-            self.assertEqual(defaults.read_text(), prepare.NO_RULE)
-            with self.assertRaises(ValueError):
-                prepare.configure_openvpn(feeds)
 
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"
@@ -176,10 +136,8 @@ class ImageTests(unittest.TestCase):
         files = {
             "distfeeds.list": "\n".join(urls).encode(),
             "customfeeds.list": b"# example only\n",
-            "compat.list": verify.ISTORE_COMPAT.encode(),
             "99-default-settings-chinese": b'\tapk_mirror="https://downloads.immortalwrt.org"\n',
             "immortalwrt-25.12.pem": b"key1",
-            "istore.pem": b"key2",
         }
         keys = {n: hashlib.sha256(files[n]).hexdigest() for n in verify.APK_KEYS}
 
@@ -188,16 +146,16 @@ class ImageTests(unittest.TestCase):
 
         with patch.dict(verify.APK_KEYS, keys):
             self.assertEqual(verify.check_repositories(read, "base")["compat"], [])
-            self.assertEqual(verify.check_repositories(read, "extended")["distfeeds"], urls)
+            self.assertEqual(verify.check_repositories(read, "base")["distfeeds"], urls)
             for bad in (urls[:-1], urls + [urls[1].replace("/base/", "/video/")],
                         urls + [urls[0]], [s.replace("immortalwrt", "openwrt") for s in urls]):
                 with patch.dict(files, {"distfeeds.list": "\n".join(bad).encode()}):
                     with self.assertRaises(ValueError):
-                        verify.check_repositories(read, "extended")
+                        verify.check_repositories(read, "base")
             for name in files:
                 with patch.dict(files, {name: b"unexpected"}):
                     with self.assertRaises(ValueError):
-                        verify.check_repositories(read, "extended")
+                        verify.check_repositories(read, "base")
 
     def test_host_apk_probe(self):
         files = {"arch": b"aarch64_generic\n", "distfeeds.list": b"https://a/packages.adb\n",
@@ -289,14 +247,14 @@ class ImageTests(unittest.TestCase):
 
     def test_runtime_and_manifest(self):
         runtime = c.read_json(c.LOCK)["runtime"]
-        versions = {name: "1-r1" for name in c.packages("extended")}
+        versions = {name: "1-r1" for name in c.packages(c.EDITION)}
         versions.update({n: v[0] + "-r1" for n, v in runtime.items()})
         versions.update(kernel="6.12.121~abcd-r1", dropbear="2026.95-r1", tini="0.19.0-r4")
         text = "\n".join(f"{n} - {v}" for n, v in versions.items())
-        self.assertEqual(verify.check_manifest(text, "extended", runtime), versions)
-        for old in ("6.12.121", "2026.95", "29.7.2", "luci-app-store"):
+        self.assertEqual(verify.check_manifest(text, c.EDITION, runtime), versions)
+        for old in ("6.12.121", "2026.95", "29.7.2", "luci-app-openclash"):
             with self.assertRaises(ValueError):
-                verify.check_manifest(text.replace(old, "1.0"), "extended", runtime)
+                verify.check_manifest(text.replace(old, "1.0"), c.EDITION, runtime)
 
     def test_module_abi(self):
         with tempfile.TemporaryDirectory() as tmp:

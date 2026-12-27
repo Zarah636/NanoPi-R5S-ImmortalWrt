@@ -10,20 +10,18 @@ import tarfile
 import tempfile
 import zlib
 
-from common import (APK_ARCH, APK_BASE, APK_FEEDS, BUILD, DEVICE, PROFILE, ROOT, SRC, TARGET,
+from common import (APK_ARCH, APK_BASE, APK_FEEDS, BUILD, DEVICE, EDITION, PROFILE, ROOT, SRC, TARGET,
                     packages, read_json, require, sha256, validate_config, version_tuple, write_json)
-from prepare import CHINESE_DEFAULTS, GUARD, NO_RULE, check_openvpn
+from prepare import CHINESE_DEFAULTS, GUARD
 
 SECTOR = 512
 PARTS = [(65536, 32768), (131072, 4194304)]
 END = 4325376 * SECTOR
 OUT = ROOT / "out"
 APK_RELEASE = f"{APK_BASE}/releases/25.12-SNAPSHOT"
-ISTORE_COMPAT = "https://istore.istoreos.com/repo-apk/all/compat/packages.adb"
-# SHA-256 of the PEM files in immortalwrt/keyring@14e1f88 and linkease/istore@a97ace3.
+# SHA-256 of the PEM file in immortalwrt/keyring@14e1f88.
 APK_KEYS = {
     "immortalwrt-25.12.pem": "c0da9b5747f3fb16ea64fa37acda4df3723ac22ec30ca0dc6f5c89efc0161f1f",
-    "istore.pem": "17d39c124a39a0f0bf54601073ddb3d42bad45b40be9ad28c17e805bee04db08",
 }
 
 
@@ -69,6 +67,7 @@ def repository_lines(data):
 
 
 def check_repositories(cat, profile):
+    require(profile == EDITION, "Unexpected firmware profile")
     directory = "etc/apk/repositories.d/"
     expected = [f"{APK_RELEASE}/targets/{TARGET}/packages/packages.adb"]
     expected.extend(f"{APK_RELEASE}/packages/{APK_ARCH}/{name}/packages.adb"
@@ -81,10 +80,6 @@ def check_repositories(cat, profile):
             and "mirrors.vsean.net" not in defaults, "Check first-boot APK mirror")
     keys = ["immortalwrt-25.12.pem"]
     compat = []
-    if profile == "extended":
-        compat = repository_lines(cat(directory + "compat.list"))
-        require(compat == [ISTORE_COMPAT], "Unexpected iStore compatibility feed")
-        keys.append("istore.pem")
     for name in keys:
         require(hashlib.sha256(cat("etc/apk/keys/" + name)).hexdigest() == APK_KEYS[name],
                 f"Unexpected repository public key: {name}")
@@ -154,12 +149,6 @@ def check_root(raw, profile, selection):
     init = cat("etc/init.d/dockerd").decode()
     for name in ("boot", "start_service", "reload_service"):
         require(name + "() {\n\t" + GUARD in init, f"Missing Docker guard on {name}")
-    if profile == "extended":
-        require(cat("etc/uci-defaults/linkease-fw") == NO_RULE.encode(),
-                "Unexpected LinkEase firewall defaults")
-        require(cat("etc/uci-defaults/openvpn") == NO_RULE.encode(),
-                "Unexpected OpenVPN firewall defaults")
-        check_openvpn(cat("etc/config/openvpn").decode())
     digest = hashlib.sha256(cat("etc/openclash/core/clash_meta")).hexdigest()
     require(digest == selection["smart_binary_sha256"], "Smart core in image does not match")
     offload = check_firewall(cat("etc/config/firewall").decode())
@@ -227,7 +216,7 @@ def check_kmods(target, installed):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["base", "extended"])
+    parser.add_argument("profile", choices=[EDITION])
     profile = parser.parse_args().profile
     target = SRC / "bin/targets" / TARGET
     selection = read_json(BUILD / "selection.json")
@@ -259,7 +248,7 @@ def main():
     write_json(OUT / "package-report.json", {
         "selected": {n: installed[n] for n in sorted(expected)},
         "other_installed": sorted(installed.keys() - expected),
-        "extended_not_selected": sorted(set(packages("extended")) - expected),
+        "profile": profile,
         "missing": sorted(expected - installed.keys()),
     })
     summary = {

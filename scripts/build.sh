@@ -7,6 +7,18 @@ if (( $# == 0 )); then
   set -- download prepare world
 fi
 
+# Actions runs one target per step. Report even a failed retry without
+# changing make's exit status or exporting raw build log lines.
+retries=()
+report_stage() {
+  printf 'review=%s %s\n' "$SECONDS" "${retries[*]}" >> "$GITHUB_OUTPUT" ||
+    echo '::warning::Could not record stage timing' >&2
+}
+if [[ $# == 1 && -n ${GITHUB_OUTPUT:-} ]]; then
+  SECONDS=0
+  trap report_stage EXIT
+fi
+
 # Limit the diagnostic retry to the failed target. No clean between attempts.
 # Do not turn arbitrary build output into a shell command or make arguments.
 failed_package() {
@@ -32,6 +44,7 @@ for target in "$@"; do
     df -h .
     if [[ $target == prepare && ${REUSED_KIT:-} == true && -d ../before-kit ]]; then
       echo "::warning::Retrying prepare without the restored toolchain"
+      retries+=(reset-kit)
       python3 ../../scripts/build_cache.py reset-kit
       if make -j"$jobs" prepare; then
         df -h .
@@ -42,6 +55,7 @@ for target in "$@"; do
       package=$(failed_package "$log")
       if [[ -n $package ]]; then
         echo "::warning::Retrying $package in place with verbose diagnostics"
+        retries+=("$package")
         if [[ $package =~ ^package/feeds/packages/([-[:alnum:]_.+]+)/(host/)?compile$ &&
               -f ../originals/${BASH_REMATCH[1]} ]]; then
           python3 ../../scripts/build_cache.py reset-app "$package"
@@ -56,6 +70,7 @@ for target in "$@"; do
       fi
     fi
     echo "::warning::Retrying $target serially with verbose diagnostics"
+    retries+=(serial)
     make -j1 "$target" V=s
   fi
   df -h .
