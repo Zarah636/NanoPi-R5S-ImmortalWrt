@@ -6,7 +6,7 @@
 
 ## 手动运行
 
-进入 [Actions → NanoPi R5S · ImmortalWrt 25.12](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/actions/workflows/build.yml)，选择 `Run workflow` 和 `main`。推送、PR 和定时任务均不会触发。工作流只申请 `contents: read` 权限，不发布 Release，不刷写设备。
+进入 [Actions → NanoPi R5S · ImmortalWrt 25.12](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/actions/workflows/build.yml)，选择 `Run workflow` 和 `main`。推送、PR 和定时任务均不会触发。工作流只申请 `contents: read` 权限，上传构建 Artifact，不自动刷写设备或创建 Release。
 
 | 参数 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 ## 编译缓存与失败重试
 
-日常编译选择 `build + extended + locked`，缓存选项保留 `auto`。首次使用新流程时需要逐步填充缓存。后续任务能节省多少时间取决于成功保存了哪些内容、实际命中情况及上游变化。可在任务摘要查看已校验的组件，在各个 Restore 和 Save 步骤查看下载、上传是否成功。
+标准版日常编译选择 `main` 分支的 `build + locked`，缓存选项保留 `auto`。个人定制版切换到 [`extended`](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/tree/extended) 分支后再编译。首次使用新流程时需要逐步填充缓存。后续任务能节省多少时间取决于成功保存了哪些内容、实际命中情况及上游变化。可在任务摘要查看已校验的组件，在各个 Restore 和 Save 步骤查看下载、上传是否成功。
 
 | 复用内容 | 条件与范围 |
 | --- | --- |
@@ -34,6 +34,10 @@
 
 工作流不缓存整棵源码树、签名密钥、根文件系统或固件。软件包安装、仓库签名、镜像生成及验收照常执行。`check` 仅运行离线测试，不读写上述缓存。
 
+## 版本与许可证
+
+`main` 是面向公开使用的标准版。个人定制内容单独维护在 [`extended`](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/tree/extended) 分支，不会混入标准版。仓库自行维护的原创文件使用 [MITNC-1.1](LICENSE)，这是一个带 No Capture 条款的 source-available 协议，明确不是 OSI 认可的标准开源许可证。ImmortalWrt、LuCI、第三方 feed、预编译组件和其他上游文件继续遵循各自原许可证。
+
 ## 功能选择
 
 | 方案 | 显式选择的功能 |
@@ -41,7 +45,7 @@
 | [标准版](config/base.packages) | R8125、PPPoE、IPv6、firewall4、dnsmasq-full、nftables、TUN、TProxy、WireGuard、LuCI 中文和 Bootstrap、TTYD、OpenClash 与 Smart 核心、Docker、Compose、DockerMan、Samba4、DiskMan、ext4 和 F2FS |
 | [个人扩展版](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/tree/extended) | 另行维护 Aurora、iStore、QuickStart、ACME 及其他个人插件，不进入 `main` 标准版 |
 
-- 两版均使用 APK 和 [设备配置](config/r5s.config)。编译前检查配置展开结果，编译后逐项核对镜像清单。必须包缺失时任务失败。安装的服务仍需逐项配置，不要同时开启多个会接管路由或 DNS 的服务。
+- 标准版使用 APK 和 [设备配置](config/r5s.config)。编译前检查配置展开结果，编译后逐项核对镜像清单。必须包缺失时任务失败。安装的服务仍需逐项配置，不要同时开启多个会接管路由或 DNS 的服务。
 - 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。
 - 以 [25.12 的 Docker 配方](https://github.com/immortalwrt/packages/tree/openwrt-25.12/utils/dockerd)为基础，配套选择 Docker CLI / Engine 29.7.2、containerd 2.3.3、runc 1.4.3、tini 0.19.0，保留上游依赖版本及 Git 提交校验。Smart 核心来自 [OpenClash](https://github.com/vernesong/OpenClash)，下载后检查 SHA-256 和 AArch64 ELF 文件头。
 - 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
@@ -69,7 +73,7 @@ apk update
 
 使用 [GitHub 托管 Ubuntu 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)和 350 分钟的编译任务上限。仅在临时托管机清理指定预装 SDK，安装依赖后剩余不足 30 GiB 时停止。首次编译仍可能受磁盘、下载速度或[作业时间限制](https://docs.github.com/en/actions/reference/limits)影响。`scripts/runner.sh` 专用于托管运行器，勿在个人电脑或服务器执行。
 
-成功后从该次任务的 Artifacts 下载附件，默认保留 7 天。解压后在目录内运行 `sha256sum -c SHA256SUMS`。校验涵盖下列文件。
+成功后可从该次任务的 Artifacts 下载附件，默认保留 7 天。已验收的公开成品会发布到 [Releases](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/releases)。解压后在目录内运行 `sha256sum -c SHA256SUMS`。校验涵盖下列文件。
 
 - `*-squashfs-sysupgrade.img.gz`、`profiles.json`、`fwtool.json` 和完整安装包 `.manifest`。
 - `lock.json`、`selection.json`、`resolved.config`、`package-report.json` 和 `verification.json`。差异报告比较选定方案与镜像清单，不读取旧设备。
