@@ -57,6 +57,12 @@
 
 **构建机与固件分开查。** 旧成品清单没有 Node.js。2026-12-27 核对的构建配方为 22.23.4、24.22.2、26.13.0，同分支最新正式版分别为 22.24.0、24.24.0、26.15.1。升级时重查[发行索引](https://nodejs.org/dist/index.json)、[12 月安全修复](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)和[仅影响旧版 26.x 的 JSON.parse 问题](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability)。校验下载摘要只验证文件对应关系，无法替代版本安全评估。
 
+## 待完成的发布与设备验证
+
+- [首次 ARM64 扩展版 Release](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/releases/tag/v25.12-extended-first-success) 的上传曾按用户要求暂停。2026-12-27 检查时只有 `fwtool.json` 和软件包清单，镜像、校验文件及其余报告尚未传完。恢复前重新核对资产及 SHA-256；上一次更早的 x64 成功运行是 [49727920740](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/actions/runs/49727920740)。
+- 这个历史 ARM64 成品来自分支迁移前，安装清单仍含 WireGuard、OpenVPN 和 Tailscale，不能代表当前扩展版。发布说明中的完整源码提交应与运行记录和标签一致。
+- 既有设备的 ACME 自动续期及 OpenClash HTTPS 覆写是否实际启用，尚无验收记录；不能用构建通过替代设备端检查。
+
 ## 每次编译后的记录
 
 同一问题可更新原条目并补上新的运行链接。新故障单列。保留能指导下次操作的信息，避免粘贴整份日志。
@@ -64,4 +70,4 @@
 | 日期、运行与提交 | 架构、方案、源码和缓存实况 | 耗时与首次失败或验收结果 | 本次改进或保留现状的依据 | 下次最小验证 |
 | --- | --- | --- | --- | --- |
 | 2026-12-27 · 本地回放 | 用旧 x64 展开配置、锁定的 packages 配方和 ARM64 修复差异重现三次故障 | Go 引导架构、Node 主机架构、Node 22 摘要三项均提前报错。旧 x64 和修正后的三个 ARM64 Node 版本均通过配方比对 | 增加[预检](../scripts/check_host.py)、[离线测试](../tests/test_build_review.py)和[编译复盘](../scripts/build_review.py)。本地验证未编译固件 | 下次运行含这些改动的提交时，核对预检顺序、缓存实况、计时与重试信息。确认成功、失败和跳过没有混淆 |
-| 2026-12-27 · 分支迁移与 QuickStart 回归 | `main` 保留标准版，`extended` 继承 ARM64 测试提交并加入个人定制。扩展版明确排除 WireGuard、OpenVPN、Tailscale 及其相关界面和内核模块，标准版仍保留 WireGuard。两套工作树均使用锁定源码，未启动完整固件编译 | 扩展版 50 个 Python 测试、终端 Bash/Node 固定装置、构建重试和 workflow lint 通过。标准版 47 个 Python 测试、构建重试和 workflow lint 通过。QuickStart 的 PKU/NJU/官方源、错误 `/openwrt/` 路径、`.asc` 误判和 NJU 429 重试已加入源码 | 终端默认保持关闭，首页按服务文件存在性判断支持状态。S.M.A.R.T. 磁盘告警仍代表设备实际健康状态，本地没有伪造为正常，需在设备验收时读取 SMART 结果 | 首次 Actions 构建先核对 ARM64 QuickStart Go 1.26.11 编译、镜像内 LuCI 页面和 APK `update`。再在设备上检查首页软件包列表、终端启停和 S.M.A.R.T. 实际告警 |
+| 2026-12-27 · 分支迁移与 QuickStart 回归 | `main` 保留标准版，`extended` 继承 ARM64 测试提交并加入个人定制。扩展版明确排除 WireGuard、OpenVPN、Tailscale 及其相关界面和内核模块，标准版仍保留 WireGuard。两套工作树均使用锁定源码，未启动完整固件编译 | 扩展版 50 个 Python 测试、终端 Bash/Node 固定装置、构建重试和 workflow lint 通过。标准版 47 个 Python 测试、构建重试和 workflow lint 通过。QuickStart 的 PKU/NJU/官方源、错误 `/openwrt/` 路径、`.asc` 误判和 NJU 429 重试已加入源码 | 终端默认保持关闭，首页按服务文件存在性判断支持状态。S.M.A.R.T. 磁盘告警仍代表设备实际健康状态，本地没有伪造为正常，需在设备验收时读取 SMART 结果 | 首次 Actions 构建前重新核对源码锁与安全修复；构建时核对 ARM64 QuickStart Go 1.26.11 编译、VPN 排除、ACME 四个包、镜像内 LuCI 页面和 APK `update`。再在设备上检查首页软件包列表、终端启停和 S.M.A.R.T. 实际告警，并验证 ACME 默认不申请证书或开放公网入站端口 |
