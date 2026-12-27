@@ -6,7 +6,7 @@
 
 ## 手动运行
 
-进入 [Actions → NanoPi R5S · ImmortalWrt 25.12](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/actions/workflows/build.yml)，选择 `Run workflow` 和 `main`。推送、PR 和定时任务均不会触发。工作流只申请 `contents: read` 权限，不发布 Release，不刷写设备。
+进入 [Actions → NanoPi R5S · ImmortalWrt 25.12](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/actions/workflows/build.yml)，选择 `Run workflow` 和 `extended` 分支。推送、PR 和定时任务均不会触发。工作流只申请 `contents: read` 权限，上传构建 Artifact，不自动刷写设备或创建 Release。
 
 | 参数 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@
 | --- | --- |
 | 主机工具、交叉编译器 | 主仓库提交、展开配置、方案、构建路径和运行环境指纹一致。准备阶段成功后立即保存。恢复时核对目录摘要、完成标记和 GCC 目标架构。内核继续由当前源码构建 |
 | Rust、Go 引导工具、Go 1.26 和 1.27 | 额外核对本轮实际解析的版本锁及相关包配方。逐个复用完成的编译结果，继续执行原来的安装步骤 |
-| 部分大型程序 | 同样逐项检查完成标记、ARM64 文件和摘要。目前涵盖 Dufs、Shadowsocks Rust、Tailscale、OpenList、Xray、sing-box 完整版和 Docker Compose。所有 APK 都由本轮流程打包 |
+| 部分大型程序 | 同样逐项检查完成标记、ARM64 文件和摘要。目前涵盖 Dufs、Shadowsocks Rust、OpenList、Xray、sing-box 完整版和 Docker Compose。所有 APK 都由本轮流程打包 |
 | C/C++、Go 编译对象与依赖 | `ccache` 按方案回查旧缓存，由编译器缓存判断命中。Go 对象只在对应输入匹配时恢复。Go 模块和 Cargo 下载文件可在同方案跨版本复用。限制缓存体积，避免重复保存相同的完整结果 |
 
 同一次任务内，`world` 失败时优先用单线程详细日志重试报错包。若该包用了缓存程序，先恢复原配方并只清理该包。成功后重新并行执行 `world`，无法识别具体包时保留原来的串行诊断。持续失败会让任务报错，便于定位原因。
@@ -34,6 +34,10 @@
 
 工作流不缓存整棵源码树、签名密钥、根文件系统或固件。软件包安装、仓库签名、镜像生成及验收照常执行。`check` 仅运行离线测试，不读写上述缓存。
 
+## 版本与许可证
+
+`extended` 是个人定制版，`main` 是面向公开使用的标准版。仓库自行维护的原创文件使用 [MITNC-1.1](LICENSE)，这是一个带 No Capture 条款的 source-available 协议，明确不是 OSI 认可的标准开源许可证。ImmortalWrt、LuCI、第三方 feed、预编译组件和其他上游文件继续遵循各自原许可证。
+
 ## 功能选择
 
 | 方案 | 显式选择的功能 |
@@ -41,12 +45,12 @@
 | [基础版](config/base.packages) | R8125、PPPoE、IPv6、firewall4、dnsmasq-full、nftables、TUN、TProxy、WireGuard、LuCI 中文和 Bootstrap、TTYD、OpenClash 与 Smart 核心、Docker、Compose、DockerMan、Samba4、DiskMan、ext4 和 F2FS |
 | [扩展版增量](config/extended.packages) | Aurora、iStore、QuickStart、易有云、FloatIP、Bandix、Dufs、FileBrowser Go、FileManager、OpenList、USB 打印、WOL、UPnP、HomeProxy、PassWall、dae、daed、Nikki、ACME、RAID 及部分无线驱动 |
 
-- 两版均使用 APK 和 [设备配置](config/r5s.config)。编译前检查配置展开结果，编译后逐项核对镜像清单。必须包缺失时任务失败。安装的服务仍需逐项配置，不要同时开启多个会接管路由或 DNS 的服务。
-- 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。Tailscale 选用社区界面，Aurora 与 Bootstrap 一并提供。
+- 扩展版使用 APK 和 [设备配置](config/r5s.config)。编译前检查配置展开结果，编译后逐项核对镜像清单。必须包缺失时任务失败。安装的服务仍需逐项配置，不要同时开启多个会接管路由或 DNS 的服务。
+- 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。
 - 以 [25.12 的 Docker 配方](https://github.com/immortalwrt/packages/tree/openwrt-25.12/utils/dockerd)为基础，配套选择 Docker CLI / Engine 29.7.2、containerd 2.3.3、runc 1.4.3、tini 0.19.0，保留上游依赖版本及 Git 提交校验。Smart 核心来自 [OpenClash](https://github.com/vernesong/OpenClash)，下载后检查 SHA-256 和 AArch64 ELF 文件头。
 - 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。TTYD 页面在用户确认后同时启动终端并设置自启，关闭时停止服务并取消自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
 - 两版出厂默认开启软件流量卸载（`flow_offloading=1`），关闭硬件流量卸载（`flow_offloading_hw=0`）。构建会从镜像内的 `/etc/config/firewall` 读取并核对这两项，结果写入 `verification.json` 的 `firewall_defaults`。保留或恢复旧防火墙配置时，实际开关以旧配置为准。
-- 扩展版保留 OpenVPN 的两个 LuCI 界面。仅由 `openvpn-openssl` 安装 `/etc/config/openvpn`，使用默认关闭的 `myvpn` 服务端模板。首次启动不自动生成证书、修改网络和防火墙或开放 WAN 端口。使用前须自行配置证书、接口、路由和防火墙。
+- 扩展版明确不预装 WireGuard、OpenVPN 和 Tailscale 的运行包、LuCI 界面及相关内核模块。标准版仍保留 WireGuard，扩展版由构建校验强制排除这些包，避免不同 VPN 后端同时进入个人镜像。
 - 不在公开仓库、Actions 输入、日志或产物中放入路由器备份、完整 UCI 配置、密钥、订阅、拨号信息、数据盘 UUID 或业务文件。第三方软件包含预编译组件，分发前应自行核对各自许可。
 
 ## 设备端 APK 软件源
@@ -69,7 +73,7 @@ apk update
 
 使用 [GitHub 托管 Ubuntu 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)和 350 分钟的编译任务上限。仅在临时托管机清理指定预装 SDK，安装依赖后剩余不足 30 GiB 时停止。扩展版首次编译仍可能受磁盘、下载速度或[作业时间限制](https://docs.github.com/en/actions/reference/limits)影响。`scripts/runner.sh` 专用于托管运行器，勿在个人电脑或服务器执行。
 
-成功后从该次任务的 Artifacts 下载附件，默认保留 7 天。解压后在目录内运行 `sha256sum -c SHA256SUMS`。校验涵盖下列文件。
+成功后可从该次任务的 Artifacts 下载附件，默认保留 7 天。已验收的公开成品会发布到 [Releases](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/releases)。解压后在目录内运行 `sha256sum -c SHA256SUMS`。校验涵盖下列文件。
 
 - `*-squashfs-sysupgrade.img.gz`、`profiles.json`、`fwtool.json` 和完整安装包 `.manifest`。
 - `lock.json`、`selection.json`、`resolved.config`、`package-report.json` 和 `verification.json`。差异报告比较选定方案与镜像清单，不读取旧设备。

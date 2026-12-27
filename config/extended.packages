@@ -1,4 +1,6 @@
 # The extended profile omits base's WireGuard packages (see scripts/common.py).
+# It also deliberately omits OpenVPN and Tailscale packages. Keep the complete
+# exclusion list in scripts/common.py so defconfig cannot reintroduce them.
 # Desktop and file services
 luci-theme-aurora luci-app-store luci-app-quickstart luci-app-linkease
 linkease linkease-common-bin quickstart luci-lib-iform
