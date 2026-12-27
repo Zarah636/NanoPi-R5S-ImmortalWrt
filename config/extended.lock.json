@@ -1,0 +1,72 @@
+{
+  "extra": {
+    "aurora": [
+      "eamonxg/luci-theme-aurora",
+      "1e0488f3e521e965a18e6ee7735085f01dd07019",
+      {
+        ".": "luci-theme-aurora"
+      }
+    ],
+    "istore": [
+      "linkease/istore",
+      "a97ace34f2da358a015b094d326bba2697697f2e",
+      {
+        "luci/luci-app-store": "luci-app-store",
+        "luci/taskd": "taskd",
+        "luci/luci-lib-taskd": "luci-lib-taskd",
+        "luci/luci-lib-xterm": "luci-lib-xterm"
+      }
+    ],
+    "nas": [
+      "linkease/nas-packages",
+      "a3f9f1053732101739fcd832f98f8c999f9e7476",
+      {
+        "network/services/linkease": "linkease",
+        "network/services/linkease-common-bin": "linkease-common-bin",
+        "network/services/quickstart": "quickstart",
+        "network/services/floatip": "floatip"
+      }
+    ],
+    "nas_ui": [
+      "linkease/nas-packages-luci",
+      "4b5cec731597b60b9644635ca72983655d2aa58f",
+      {
+        "luci/luci-app-linkease": "luci-app-linkease",
+        "luci/luci-lib-linkeasefile": "luci-lib-linkeasefile",
+        "luci/luci-app-quickstart": "luci-app-quickstart",
+        "luci/luci-app-floatip": "luci-app-floatip",
+        "luci/luci-lib-iform": "luci-lib-iform"
+      }
+    ],
+    "nikki": [
+      "nikkinikki-org/OpenWrt-nikki",
+      "2f47af550bc2562f103b4966f494e456b0e0b931",
+      {
+        "luci-app-nikki": "luci-app-nikki",
+        "nikki": "nikki",
+        "mihomo-meta": "mihomo-meta"
+      }
+    ],
+    "bandix": [
+      "timsaya/openwrt-bandix",
+      "36b666a231a2bf0cf254c4c1c2da952a49912ad8",
+      {
+        "openwrt-bandix": "bandix"
+      }
+    ],
+    "bandix_ui": [
+      "timsaya/luci-app-bandix",
+      "108369b8da05f01296a3ed0210a2ab60809712e5",
+      {
+        "luci-app-bandix": "luci-app-bandix"
+      }
+    ]
+  },
+  "quickstart": {
+    "repo": "istoreos/quickstart",
+    "revision": "96006d9c3930715ebae56ac8fdb0c1fc97370a6b",
+    "version": "0.18.0",
+    "toolchain": "go1.26.11",
+    "recipe_sha256": "0bec9b78bbe0ab830d026d9ab0c27c7cf27978a822a34c3972edafe141311434"
+  }
+}

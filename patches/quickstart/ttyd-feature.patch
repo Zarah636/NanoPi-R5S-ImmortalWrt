@@ -1,0 +1,17 @@
+--- a/luci-app-quickstart/luasrc/view/quickstart/main.htm
++++ b/luci-app-quickstart/luasrc/view/quickstart/main.htm
+@@
+-  if luci.sys.call("/etc/init.d/ttyd running >/dev/null 2>&1") == 0 then
++  if luci.sys.call("[ -x /etc/init.d/ttyd ] >/dev/null 2>&1") == 0 then
+       features[#features+1] = "ttyd"
+       local port = uci:get_first("ttyd", "ttyd", "port") or "7681"
+       local ssl  = uci:get_first("ttyd", "ttyd", "ssl") or "0"
+       configs["ttyd"] = {
+         port = tonumber(port),
+         ssl = ssl == "1"
+       }
+   end
+
+This patch is applied by scripts/quickstart.py after the locked nas-packages-luci
+source is copied. The installed service remains a supported feature while its
+runtime state is exposed to the page.

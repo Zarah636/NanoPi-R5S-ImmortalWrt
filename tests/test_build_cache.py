@@ -34,7 +34,7 @@ class CacheTests(unittest.TestCase):
                                          KIT=self.reuse / "kit", APPS=self.reuse / "apps",
                                          LANG=self.reuse / "lang"))
         self.enterContext(patch("sys.stdout", new=io.StringIO()))
-        self.enterContext(patch.dict("os.environ", GITHUB_STEP_SUMMARY="", GITHUB_OUTPUT=""))
+        self.enterContext(patch.dict("os.environ", GITHUB_STEP_SUMMARY="", GITHUB_OUTPUT="", RUNNER_ARCH="X64"))
 
     def test_keys_follow_actual_inputs(self):
         lock = common.read_json(common.LOCK)
@@ -135,7 +135,7 @@ class CacheTests(unittest.TestCase):
 
     def test_partial_then_more_programs(self):
         self.program("dufs")
-        pending = self.program("tailscale", ready=False)
+        pending = self.program("xray-core", ready=False)
         self.program("sing-box")
         cache.save_apps("id", "")
         manifest = cache.APPS / "manifest.json"
@@ -146,14 +146,14 @@ class CacheTests(unittest.TestCase):
         cache.restore_apps("id")
         self.assertIn("$(PKG_INSTALL_DIR)/bin", cache.recipe("dufs").read_text())
         self.assertIn("ifeq ($(BUILD_VARIANT),full)", cache.recipe("sing-box").read_text())
-        self.assertNotIn("R5S reuse", cache.recipe("tailscale").read_text())
+        self.assertNotIn("R5S reuse", cache.recipe("xray-core").read_text())
         put(pending / ".built")
         cache.save_apps("id", "dufs,sing-box")
-        self.assertEqual(set(common.read_json(manifest)["files"]), {"dufs", "tailscale", "sing-box"})
+        self.assertEqual(set(common.read_json(manifest)["files"]), {"dufs", "xray-core", "sing-box"})
 
     def test_per_program_corruption_and_architecture(self):
         self.program("dufs")
-        self.program("tailscale")
+        self.program("xray-core")
         base = self.program("openlist")
         put(base / ".go_work/build/bin/linux_arm64/OpenList", b"wrong arch")
         cache.save_apps("id", "")
@@ -161,7 +161,7 @@ class CacheTests(unittest.TestCase):
         put(cache.APPS / "dufs/dufs", b"tampered")
         cache.restore_apps("id")
         self.assertEqual(cache.recipe("dufs").read_text(), cache.RUST + "\n")
-        self.assertIn("$(GO_PKG_BUILD_BIN_DIR)", cache.recipe("tailscale").read_text())
+        self.assertIn("$(GO_PKG_BUILD_BIN_DIR)", cache.recipe("xray-core").read_text())
 
     def test_no_duplicate_checkpoint(self):
         self.program("dufs")
@@ -173,7 +173,7 @@ class CacheTests(unittest.TestCase):
 
     def test_revert_only_failing_recipe(self):
         self.program("dufs")
-        self.program("tailscale")
+        self.program("xray-core")
         cache.save_apps("id", "")
         cache.restore_apps("id")
         for target in ("package/feeds/packages/dufs/host/compile",
@@ -182,14 +182,29 @@ class CacheTests(unittest.TestCase):
                 cache.reset_app(target)
         cache.reset_app("package/feeds/packages/dufs/compile")
         self.assertEqual(cache.recipe("dufs").read_text(), cache.RUST + "\n")
-        self.assertIn("R5S reuse", cache.recipe("tailscale").read_text())
+        self.assertIn("R5S reuse", cache.recipe("xray-core").read_text())
         self.assertFalse((self.build / "originals/dufs").exists())
-        cache.save_apps("id", "dufs,tailscale")
+        cache.save_apps("id", "dufs,xray-core")
         self.assertEqual(set(common.read_json(cache.APPS / "manifest.json")["files"]),
-                         {"dufs", "tailscale"})
+                         {"dufs", "xray-core"})
+
+    def test_arm64_native_program_directory(self):
+        base = self.program("openlist")
+        cross = base / ".go_work/build/bin/linux_arm64/OpenList"
+        native = cross.parent.parent / "OpenList"
+        cross.replace(native)
+        with patch.dict("os.environ", RUNNER_ARCH="ARM64"):
+            cache.save_apps("arm", "")
+        self.assertEqual((cache.APPS / "openlist/OpenList").read_bytes(), ARM64)
 
     def test_compiler_payloads(self):
-        host = "x86_64-unknown-linux-gnu"
+        self.compiler_payloads("x86_64-unknown-linux-gnu", "linux_amd64", "ARM64")
+
+    @patch.dict("os.environ", RUNNER_ARCH="ARM64")
+    def test_arm64_compiler_payloads(self):
+        self.compiler_payloads("aarch64-unknown-linux-gnu", "linux_arm64", "X64")
+
+    def compiler_payloads(self, host, tools, other_arch):
         target = "aarch64-unknown-linux-musl"
         put(cache.recipe("rust"), b"PKG_VERSION:=1.96.1\ndefine Host/Compile\n"
             b"\t$(HOST_BUILD_DIR)/x.py\nendef\ndefine Host/Install\n\tfor targz in *.tar.gz\n"
@@ -208,8 +223,8 @@ class CacheTests(unittest.TestCase):
             b"include ../golang-version.mk\n$(eval $(call HostBuild))\n")
         put(self.src / "staging_dir/hostpkg/stamp/.golang1.26_installed")
         go = cache.host_build("golang1.26")
-        for name in (".built", "bin/go", "bin/gofmt", "pkg/tool/linux_amd64/compile",
-                     "pkg/tool/linux_amd64/link", "src/internal/buildcfg/zbootstrap.go",
+        for name in (".built", "bin/go", "bin/gofmt", f"pkg/tool/{tools}/compile",
+                     f"pkg/tool/{tools}/link", "src/internal/buildcfg/zbootstrap.go",
                      "src/testdata/unwanted", "src/private.key"):
             put(go / name)
         cache.save_apps("id", "")
@@ -218,6 +233,9 @@ class CacheTests(unittest.TestCase):
         self.assertFalse(list(cache.APPS.rglob("*.pem")))
         self.assertFalse(list(cache.APPS.rglob("*.key")))
         self.assertFalse(list(cache.APPS.rglob("unwanted")))
+        for name in ("golang1.26", "rust"):
+            with patch.dict("os.environ", RUNNER_ARCH=other_arch), self.assertRaises(ValueError):
+                cache.check_payload(name, cache.APPS / name)
         cache.restore_apps("id")
         for name in ("golang1.26", "rust"):
             text = cache.recipe(name).read_text()
@@ -226,7 +244,7 @@ class CacheTests(unittest.TestCase):
         self.assertIn("define Host/Install", cache.recipe("rust").read_text())
 
     def test_skip_unknown_recipes(self):
-        for name, text in [("tailscale", cache.GO + "\ndefine Build/Compile\n"),
+        for name, text in [("xray-core", cache.GO + "\ndefine Build/Compile\n"),
                            ("dufs", "include unknown.mk"), ("rust", cache.HOST_EVAL)]:
             with self.assertRaises(ValueError):
                 cache.reuse_recipe(name, text)

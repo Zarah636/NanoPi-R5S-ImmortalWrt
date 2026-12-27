@@ -9,13 +9,25 @@ BUILD = ROOT / "build"
 SRC = BUILD / "src"
 CONFIG = ROOT / "config"
 LOCK = CONFIG / "sources.lock.json"
+EDITION = "extended"
 PROFILE = "friendlyarm_nanopi-r5s"
 DEVICE = "friendlyarm,nanopi-r5s"
 TARGET = "rockchip/armv8"
 BRANCH = "openwrt-25.12"
 APK_BASE = "https://downloads.immortalwrt.org"
+APK_MIRRORS = {"base": APK_BASE, "extended": "https://mirrors.pku.edu.cn/immortalwrt"}
 APK_ARCH = "aarch64_generic"
 APK_FEEDS = ("luci", "packages", "routing", "telephony")
+# Override the shared selection and any upstream defaults for the personal image.
+EXTENDED_DISABLED = (
+    "kmod-wireguard", "wireguard-tools", "luci-proto-wireguard",
+    "luci-app-openvpn", "luci-app-openvpn-server", "openvpn-openssl",
+    "openvpn-easy-rsa", "kmod-ovpn-backports",
+    "tailscale", "luci-app-tailscale-community", "luci-i18n-tailscale-community-zh-cn",
+)
+EXTENDED_VPN_PACKAGE = re.compile(r"(?:^|-)(?:wireguard|openvpn|ovpn|tailscaled?)(?:-|$)")
+OVERLAY_SCRIPTS = ("usr/libexec/r5s-docker-check", "usr/libexec/r5s-ttyd-login",
+                   "etc/uci-defaults/zzz-r5s")
 
 
 def require(ok, message):
@@ -42,19 +54,33 @@ def packages(profile):
     for part in (["base", "extended"] if profile == "extended" else ["base"]):
         for line in (CONFIG / (part + ".packages")).read_text().splitlines():
             names.extend(line.partition("#")[0].split())
+        if part == "base" and profile == "extended":
+            names = [n for n in names if n not in EXTENDED_DISABLED]
     require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", n) for n in names), "Invalid package name")
     require(len(names) == len(set(names)), "Duplicate package")
+    check_profile_packages(profile, names)
     return sorted(names)
 
 
+def check_profile_packages(profile, names):
+    if profile == "extended":
+        # Cover alternative backends, kernel modules and LuCI translations too.
+        unexpected = sorted(n for n in names if EXTENDED_VPN_PACKAGE.search(n))
+        require(not unexpected, f"Unexpected VPN packages in extended: {unexpected}")
+
+
 def requested_config(profile):
-    return (CONFIG / "r5s.config").read_text().rstrip() + "\n" + "".join(
+    config = (CONFIG / "r5s.config").read_text().rstrip() + "\n" + "".join(
         f"CONFIG_PACKAGE_{n}=y\n" for n in packages(profile)
     )
+    if profile == "extended":
+        config += "".join(f"# CONFIG_PACKAGE_{n} is not set\n" for n in EXTENDED_DISABLED)
+    return config
 
 
 def validate_config(text, profile):
     lines = set(text.splitlines())
+    check_profile_packages(profile, re.findall(r"^CONFIG_PACKAGE_([^=\s]+)=[ym]$", text, re.M))
     needed = {
         "CONFIG_TARGET_rockchip=y", "CONFIG_TARGET_rockchip_armv8=y",
         f"CONFIG_TARGET_rockchip_armv8_DEVICE_{PROFILE}=y",

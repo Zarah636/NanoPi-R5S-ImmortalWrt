@@ -39,19 +39,19 @@
 | 方案 | 显式选择的功能 |
 | --- | --- |
 | [基础版](config/base.packages) | R8125、PPPoE、IPv6、firewall4、dnsmasq-full、nftables、TUN、TProxy、WireGuard、LuCI 中文和 Bootstrap、TTYD、OpenClash 与 Smart 核心、Docker、Compose、DockerMan、Samba4、DiskMan、ext4 和 F2FS |
-| [扩展版增量](config/extended.packages) | Aurora、iStore、QuickStart、易有云、FloatIP、Bandix、Dufs、FileBrowser Go、FileManager、OpenList、USB 打印、WOL、UPnP、OpenVPN、Tailscale Community、HomeProxy、PassWall、dae、daed、Nikki、RAID 及部分无线驱动 |
+| [扩展版增量](config/extended.packages) | Aurora、iStore、QuickStart、易有云、FloatIP、Bandix、Dufs、FileBrowser Go、FileManager、OpenList、USB 打印、WOL、UPnP、HomeProxy、PassWall、dae、daed、Nikki、ACME、RAID 及部分无线驱动 |
 
 - 两版均使用 APK 和 [设备配置](config/r5s.config)。编译前检查配置展开结果，编译后逐项核对镜像清单。必须包缺失时任务失败。安装的服务仍需逐项配置，不要同时开启多个会接管路由或 DNS 的服务。
 - 单独的卸载插件、AutoTimeSet、SysTools、LinkMount 及 Speedtest CLI 暂未列为随镜像交付项。仍需核对 25.12 兼容性、来源或再分发许可。Tailscale 选用社区界面，Aurora 与 Bootstrap 一并提供。
 - 以 [25.12 的 Docker 配方](https://github.com/immortalwrt/packages/tree/openwrt-25.12/utils/dockerd)为基础，配套选择 Docker CLI / Engine 29.7.2、containerd 2.3.3、runc 1.4.3、tini 0.19.0，保留上游依赖版本及 Git 提交校验。Smart 核心来自 [OpenClash](https://github.com/vernesong/OpenClash)，下载后检查 SHA-256 和 AArch64 ELF 文件头。
-- 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
+- 保留板级网络默认值，检查镜像中 WAN 默认入站策略为 `REJECT`。移除易有云默认脚本自动添加 WAN 放行规则的动作。首次初始化关闭 OpenClash 代理，禁用 TTYD、UPnP 和易有云的开机自启。TTYD 页面在用户确认后同时启动终端并设置自启，关闭时停止服务并取消自启。连接外网前检查实际服务、监听范围和防火墙运行状态。
 - 两版出厂默认开启软件流量卸载（`flow_offloading=1`），关闭硬件流量卸载（`flow_offloading_hw=0`）。构建会从镜像内的 `/etc/config/firewall` 读取并核对这两项，结果写入 `verification.json` 的 `firewall_defaults`。保留或恢复旧防火墙配置时，实际开关以旧配置为准。
 - 扩展版保留 OpenVPN 的两个 LuCI 界面。仅由 `openvpn-openssl` 安装 `/etc/config/openvpn`，使用默认关闭的 `myvpn` 服务端模板。首次启动不自动生成证书、修改网络和防火墙或开放 WAN 端口。使用前须自行配置证书、接口、路由和防火墙。
 - 不在公开仓库、Actions 输入、日志或产物中放入路由器备份、完整 UCI 配置、密钥、订阅、拨号信息、数据盘 UUID 或业务文件。第三方软件包含预编译组件，分发前应自行核对各自许可。
 
 ## 设备端 APK 软件源
 
-全新安装默认直接使用 [ImmortalWrt 25.12-SNAPSHOT](https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/)，保留中文环境及手动设置镜像的能力。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。扩展版另外保留 iStore 的 `compat.list` 与对应公钥。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
+全新安装默认直接使用 [ImmortalWrt 25.12-SNAPSHOT](https://mirrors.pku.edu.cn/immortalwrt/releases/25.12-SNAPSHOT/)，保留中文环境及手动设置镜像的能力。QuickStart 的软件源菜单提供北京大学、南京大学和 ImmortalWrt 官方源，只校验真实 `packages.adb` 索引，遇到南京大学的临时 429 或 5xx 会有限重试。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。扩展版另外保留 iStore 的 `compat.list` 与对应公钥。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
 
 验收从成品读取源列表、首次启动脚本与软件源公钥，结果写入 `verification.json` 的 `apk_repositories`。源码锁不冻结在线仓库。升级时原有的 `opkg_mirror` 或 `apk_mirror` 设置可能改变实际地址，首次启动后可查看下列输出核对。
 

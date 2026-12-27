@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -25,7 +26,6 @@ RUST = "include ../../lang/rust/rust-package.mk"
 PROGRAMS = {
     "dufs": ("net/dufs", "dufs-*", ("dufs",), ""),
     "shadowsocks-rust": ("net/shadowsocks-rust", "shadowsocks-rust-*", ("sslocal", "ssserver"), ""),
-    "tailscale": ("net/tailscale", "tailscale-*", ("tailscaled",), ""),
     "openlist": ("net/openlist", "OpenList-*", ("OpenList",), ""),
     "xray-core": ("net/xray-core", "Xray-core-*", ("main",), ""),
     "sing-box": ("net/sing-box", "sing-box-full/sing-box-*", ("sing-box",), "full"),
@@ -60,11 +60,15 @@ def keys(lock, config, profile, host, recipes):
 
 
 def plan():
-    host = [str(SRC.resolve()), os.environ["ImageOS"], os.environ["RUNNER_ARCH"],
+    image = os.getenv("ImageOS") or platform.freedesktop_os_release()["PRETTY_NAME"]
+    host = [str(SRC.resolve()), image, os.environ["RUNNER_ARCH"],
             subprocess.check_output(["gcc", "-dumpfullversion"], text=True).strip(),
             os.confstr("CS_GNU_LIBC_VERSION"), sha256(Path(__file__).with_name("runner.sh"))]
     recipes = {name: sha256(recipe(name)) for name in (*COMPILERS, *PROGRAMS)
                if recipe(name).is_file()}
+    bootstrap = Path("/tmp/r5s-go-bootstrap/bin/go")
+    if bootstrap.is_file():
+        recipes["external-go"] = sha256(bootstrap)
     kit, apps = keys(read_json(BUILD / "lock.json"), sha256(SRC / ".config"),
                      read_json(BUILD / "selection.json")["profile"], host, recipes)
     output("kit", kit)
@@ -199,6 +203,14 @@ COMPILERS = ("rust", *GO_HOSTS)
 HOST_EVAL = "$(eval $(call HostBuild))"
 
 
+def compiler_paths():
+    # Go adds a target subdirectory only for cross builds (golang-package.mk).
+    return {
+        "X64": ("x86_64-unknown-linux-gnu", "pkg/tool/linux_amd64", ".go_work/build/bin/linux_arm64"),
+        "ARM64": ("aarch64-unknown-linux-gnu", "pkg/tool/linux_arm64", ".go_work/build/bin"),
+    }[os.environ["RUNNER_ARCH"]]
+
+
 def recipe(name):
     feed = SRC / "feeds/packages"
     if name == "rust":
@@ -219,11 +231,10 @@ def host_build(name):
 
 
 def check_payload(name, root):
+    host, tools, _ = compiler_paths()
     if name == "rust":
         files = {p.name for p in root.iterdir()}
-        for component, arch in (("rustc", "x86_64-unknown-linux-gnu"),
-                                ("cargo", "x86_64-unknown-linux-gnu"),
-                                ("rust-std", "x86_64-unknown-linux-gnu"),
+        for component, arch in (("rustc", host), ("cargo", host), ("rust-std", host),
                                 ("rust-std", "aarch64-unknown-linux-musl")):
             one(p for p in files if p.startswith(component + "-") and p.endswith(f"-{arch}.tar.gz"))
         require(all(re.fullmatch(r"[-\w.+]+\.tar\.gz", f) and (root / f).is_file()
@@ -231,7 +242,7 @@ def check_payload(name, root):
                 "Unexpected Rust archive")
         return
     if name in GO_HOSTS:
-        files = ("bin/go", "bin/gofmt", "pkg/tool/linux_amd64/compile", "pkg/tool/linux_amd64/link",
+        files = ("bin/go", "bin/gofmt", f"{tools}/compile", f"{tools}/link",
                  "src/internal/buildcfg/zbootstrap.go")
     else:
         files = PROGRAMS[name][2]
@@ -247,6 +258,7 @@ def check_payload(name, root):
 
 
 def collect(name, dest):
+    _, tools, go_bin = compiler_paths()
     if name in COMPILERS:
         folder = host_build(name)
         stamp = SRC / "staging_dir/hostpkg/stamp" / f".{name}_installed"
@@ -259,7 +271,7 @@ def collect(name, dest):
         else:
             # Make.bash generates Go source as well as the executables. Fresh
             # Host/Prepare already supplies test fixtures and original sources.
-            for part in ("bin", "pkg/tool/linux_amd64", "pkg/include", "src"):
+            for part in ("bin", tools, "pkg/include", "src"):
                 if part == "pkg/include" and not (folder / part).is_dir():
                     continue
                 shutil.copytree(folder / part, dest / part, symlinks=True,
@@ -267,7 +279,7 @@ def collect(name, dest):
     else:
         _, pattern, files, _ = PROGRAMS[name]
         folder = one(d for d in (SRC / "build_dir" / TARGET).glob(pattern) if (d / ".built").is_file())
-        binary_dir = "ipkg-install/bin" if RUST in recipe(name).read_text() else ".go_work/build/bin/linux_arm64"
+        binary_dir = "ipkg-install/bin" if RUST in recipe(name).read_text() else go_bin
         for binary in files:
             f = folder / binary_dir / binary
             require(f.is_file() and not f.is_symlink(), "Missing program output")

@@ -10,9 +10,11 @@ import tarfile
 import tempfile
 import zlib
 
-from common import (APK_ARCH, APK_BASE, APK_FEEDS, BUILD, DEVICE, PROFILE, ROOT, SRC, TARGET,
-                    packages, read_json, require, sha256, validate_config, version_tuple, write_json)
-from prepare import CHINESE_DEFAULTS, GUARD, NO_RULE, check_openvpn
+import quickstart
+from common import (APK_ARCH, APK_BASE, APK_FEEDS, APK_MIRRORS, BUILD, DEVICE, EDITION, OVERLAY_SCRIPTS,
+                    PROFILE, ROOT, SRC, TARGET, check_profile_packages, packages, read_json, require, sha256,
+                    validate_config, version_tuple, write_json)
+from prepare import CHINESE_DEFAULTS, GUARD, NO_RULE
 
 SECTOR = 512
 PARTS = [(65536, 32768), (131072, 4194304)]
@@ -77,8 +79,13 @@ def check_repositories(cat, profile):
     require(sorted(distfeeds) == sorted(expected), f"Unexpected APK repositories: {distfeeds}")
     require(not repository_lines(cat(directory + "customfeeds.list")), "Unexpected custom feed")
     defaults = cat("etc/uci-defaults/" + CHINESE_DEFAULTS).decode()
-    require(f'\tapk_mirror="{APK_BASE}"' in defaults.splitlines()
+    mirror = APK_MIRRORS[profile]
+    rewrite = f'sed -i.bak "s,{APK_BASE},$apk_mirror,g" "/{directory}distfeeds.list"'
+    require(defaults.splitlines().count(f'\tapk_mirror="{mirror}"') == 1
+            and rewrite in defaults.splitlines()
+            and 'apk_mirror="$(uci -q get system.@imm_init[0].apk_mirror)"' in defaults
             and "mirrors.vsean.net" not in defaults, "Check first-boot APK mirror")
+    fresh = [mirror + url.removeprefix(APK_BASE) for url in distfeeds]
     keys = ["immortalwrt-25.12.pem"]
     compat = []
     if profile == "extended":
@@ -88,20 +95,22 @@ def check_repositories(cat, profile):
     for name in keys:
         require(hashlib.sha256(cat("etc/apk/keys/" + name)).hexdigest() == APK_KEYS[name],
                 f"Unexpected repository public key: {name}")
-    return {"distfeeds": distfeeds, "compat": compat,
+    return {"distfeeds": distfeeds, "first_boot_distfeeds": fresh, "compat": compat,
             "public_key_sha256": {name: APK_KEYS[name] for name in keys}}
 
 
 def probe_apk(cat, repositories):
     """Exercise the verified indexes with the build's host apk in a fresh root."""
-    urls = repositories["distfeeds"] + repositories["compat"]
+    feeds = repositories["first_boot_distfeeds"]
+    urls = feeds + repositories["compat"]
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         root = Path(tmp)
         (root / "lib/apk/db").mkdir(parents=True)
         (root / "etc/apk/keys").mkdir(parents=True)
         (root / "etc/apk/repositories.d").mkdir()
         (root / "etc/apk/world").touch()
-        files = ["arch", "repositories.d/distfeeds.list", "repositories.d/customfeeds.list"]
+        (root / "etc/apk/repositories.d/distfeeds.list").write_text("\n".join(feeds) + "\n")
+        files = ["arch", "repositories.d/customfeeds.list"]
         if repositories["compat"]:
             files.append("repositories.d/compat.list")
         files.extend("keys/" + name for name in repositories["public_key_sha256"])
@@ -144,22 +153,53 @@ def check_firewall(text):
     return offload
 
 
+def check_ttyd(cat, profile):
+    config = [s.split() for s in cat("etc/config/ttyd").decode().replace("'", "").splitlines()
+              if s.strip()]
+    require(config == [["config", "ttyd"], ["option", "interface", "@lan"],
+                       ["option", "check_origin", "1"], ["option", "command", "/bin/login"]],
+            "Check ttyd LAN and login defaults")
+    init = cat("etc/init.d/ttyd").decode()
+    require(all(s in init for s in ('network_is_up lan && network_get_device device lan',
+                                    '-i "$device"', 'procd_add_reload_interface_trigger lan',
+                                    'procd_set_param netdev "$device"', 'R5S_TTYD_LAN_IP=$addr',
+                                    'procd_append_param command /usr/libexec/r5s-ttyd-login'))
+            and "url_arg:+-a" not in init and re.search(r"(?m)^\s*-O\s", init),
+            "Missing ttyd service restrictions")
+    defaults = cat("etc/uci-defaults/zzz-r5s")
+    require(b"ttyd" in defaults and b"/etc/init.d/ttyd enable" not in defaults
+            and b"\0login\0" in cat("bin/busybox"), "Unexpected ttyd autostart or missing login")
+    page = "usr/share/ttyd/r5s-password.html"
+    require(cat(page) == (ROOT / "patches/ttyd/r5s-password.html").read_bytes()
+            and ("/" + page).encode() in cat("usr/bin/ttyd"),
+            "Missing ttyd password notice or unpatched terminal binary")
+    terminal = cat("www/luci-static/resources/view/ttyd/term.js")
+    require(all(value in terminal for value in (b"service('enabled')", b"/etc/init.d/ttyd",
+                                                "开启终端并设为自启".encode(),
+                                                "关闭终端并取消自启".encode())),
+            "Check LuCI terminal controls")
+    if profile == "extended":
+        quickstart_page = cat("usr/lib/lua/luci/view/quickstart/main.htm")
+        require(b"[ -x /etc/init.d/ttyd ]" in quickstart_page and
+                b"/etc/init.d/ttyd running" in quickstart_page,
+                "Check QuickStart terminal detection")
+
+
 def check_root(raw, profile, selection):
     def cat(path):
         return subprocess.check_output(["unsquashfs", "-offset", str(PARTS[1][0] * SECTOR),
                                         "-cat", raw, path])
 
-    for rel in ("usr/libexec/r5s-docker-check", "etc/uci-defaults/zzz-r5s"):
+    for rel in OVERLAY_SCRIPTS:
         require(cat(rel) == (ROOT / "overlay" / rel).read_bytes(), f"Changed or missing {rel}")
+    check_ttyd(cat, profile)
     init = cat("etc/init.d/dockerd").decode()
     for name in ("boot", "start_service", "reload_service"):
         require(name + "() {\n\t" + GUARD in init, f"Missing Docker guard on {name}")
     if profile == "extended":
+        quickstart.check_image(cat, selection["quickstart"])
         require(cat("etc/uci-defaults/linkease-fw") == NO_RULE.encode(),
                 "Unexpected LinkEase firewall defaults")
-        require(cat("etc/uci-defaults/openvpn") == NO_RULE.encode(),
-                "Unexpected OpenVPN firewall defaults")
-        check_openvpn(cat("etc/config/openvpn").decode())
     digest = hashlib.sha256(cat("etc/openclash/core/clash_meta")).hexdigest()
     require(digest == selection["smart_binary_sha256"], "Smart core in image does not match")
     offload = check_firewall(cat("etc/config/firewall").decode())
@@ -185,13 +225,14 @@ def check_profile(info, image):
             "Image size or hash mismatch")
 
 
-def check_manifest(text, profile, runtime):
+def check_manifest(text, profile, lock):
     installed = {}
     for line in text.splitlines():
         if line.strip():
             name, ver = line.split(" - ", 1)
             require(name not in installed, f"Duplicate package {name}")
             installed[name] = ver.strip()
+    check_profile_packages(profile, installed)
     expected = set(packages(profile)) | {"kernel", "tini"}
     missing = sorted(expected - installed.keys())
     require(not missing, f"Missing from final manifest: {missing}")
@@ -200,8 +241,13 @@ def check_manifest(text, profile, runtime):
         require(ver >= minimum, f"Check {name} version {ver}")
         if name == "kernel":
             require(ver[:2] == (6, 12), "Unexpected kernel series")
-    for name, entry in {**runtime, "tini": ["0.19.0"]}.items():
+    for name, entry in {**lock["runtime"], "tini": ["0.19.0"]}.items():
         require(installed[name].split("-r")[0] == entry[0], f"Unexpected runtime {name}")
+    if profile == "extended":
+        require(installed["ttyd"] == "1.7.7-r2", "Expected the R5S LAN-only ttyd package")
+        version = lock["quickstart"]["version"]
+        require(installed["quickstart"] == version + "-r2" and
+                installed["luci-app-quickstart"] == version + "-r1", "Unexpected QuickStart package")
     return installed
 
 
@@ -227,7 +273,7 @@ def check_kmods(target, installed):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["base", "extended"])
+    parser.add_argument("profile", choices=[EDITION])
     profile = parser.parse_args().profile
     target = SRC / "bin/targets" / TARGET
     selection = read_json(BUILD / "selection.json")
@@ -245,7 +291,7 @@ def main():
             length = unpack(stream, f)
             check_layout(f)
         repositories, offload, probe = check_root(raw, profile, selection)
-    installed = check_manifest(manifest.read_text(), profile, read_json(BUILD / "lock.json")["runtime"])
+    installed = check_manifest(manifest.read_text(), profile, read_json(BUILD / "lock.json"))
     modules = check_kmods(target, installed)
     OUT.mkdir()
     for path in (image, manifest, metadata, target / "profiles.json", BUILD / "lock.json",
@@ -259,15 +305,18 @@ def main():
     write_json(OUT / "package-report.json", {
         "selected": {n: installed[n] for n in sorted(expected)},
         "other_installed": sorted(installed.keys() - expected),
-        "extended_not_selected": sorted(set(packages("extended")) - expected),
+        "profile": profile,
         "missing": sorted(expected - installed.keys()),
     })
     summary = {
         "board": DEVICE, "partitions_start_length_sectors": PARTS, "image_bytes": length,
         "first_excluded_sector": length // SECTOR, "kernel": installed["kernel"],
         "dropbear": installed["dropbear"], "verified_module_count": len(modules),
+        "ttyd_defaults": {"version": installed["ttyd"], "interface": "@lan", "port": 7681,
+                          "autostart": False, "login": "/bin/login"},
         "package_count": len(installed), "profile": profile,
         "apk_repositories": repositories,
+        "quickstart": selection["quickstart"],
         "host_apk_update": probe,
         "firewall_defaults": offload,
     }

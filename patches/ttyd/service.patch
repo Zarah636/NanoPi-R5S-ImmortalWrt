@@ -1,0 +1,83 @@
+--- a/Makefile
++++ b/Makefile
+@@ -10,5 +10,5 @@
+ PKG_NAME:=ttyd
+ PKG_VERSION:=1.7.7
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+@@ -48,4 +48,6 @@
+ 	$(INSTALL_DIR) $(1)/etc/init.d/
+ 	$(INSTALL_BIN) ./files/ttyd.init $(1)/etc/init.d/ttyd
++	$(INSTALL_DIR) $(1)/usr/share/ttyd
++	$(INSTALL_DATA) ./files/r5s-password.html $(1)/usr/share/ttyd/r5s-password.html
+ endef
+ 
+--- a/files/ttyd.config
++++ b/files/ttyd.config
+@@ -2,4 +2,5 @@
+ config ttyd
+ 	option interface '@lan'
++	option check_origin '1'
+ 	option command '/bin/login'
+ 
+--- a/files/ttyd.init
++++ b/files/ttyd.init
+@@ -43,17 +43,14 @@
+ 
+ 	[ "$enable" = 0 ] && return 1
+-	[ -z "$command" ] && return 1
++	# Never let a missing LAN turn -i into a wildcard listener.
++	local device addr
++	. /lib/functions/network.sh
++	network_is_up lan && network_get_device device lan && network_get_ipaddr addr lan || return 1
++	case "$device" in ''|lo|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
++	[ -n "$addr" ] && [ "$addr" != 0.0.0.0 ] || return 1
++	case "$interface" in @lan|"$device"|"$addr") ;; *) return 1 ;; esac
++	[ "$command" = /bin/login ] || return 1
+ 
+-	[ "${interface::1}" = @ ] && {
+-		interface=$(
+-			. /lib/functions/network.sh
+-			network_get_device device "${interface:1}"
+-			echo -n "$device"
+-		)
+-	}
+-
+-	[ "$url_arg" = 0 ] && url_arg=""
+ 	[ "$readonly" = 0 ] && readonly="-W"
+-	[ "$check_origin" = 0 ] && check_origin=""
+ 	[ "$once" = 0 ] && once=""
+ 	[ "$ipv6" = 0 ] && ipv6=""
+@@ -63,13 +60,12 @@
+ 	procd_set_param command "$PROG" \
+ 		${port:+-p $port} \
+-		${interface:+-i $interface} \
++		-i "$device" \
+ 		${credential:+-c $credential} \
+ 		${uid:+-u $uid} \
+ 		${gid:+-g $gid} \
+ 		${signal:+-s $signal} \
+-		${url_arg:+-a} \
+ 		${readonly:-} \
+ 		${terminal_type:+-T $terminal_type} \
+-		${check_origin:+-O} \
++		-O \
+ 		${max_clients:+-m $max_clients} \
+ 		${once:+-o} \
+@@ -82,5 +78,8 @@
+ 		${debug:+-d $debug}
+ 	config_list_foreach "$1" client_option "procd_append_param command -t"
+-	procd_append_param command $command
++	procd_append_param command /usr/libexec/r5s-ttyd-login
++	# Rebind when the device is recreated or the LAN address changes.
++	procd_set_param netdev "$device"
++	procd_set_param env "R5S_TTYD_LAN_IP=$addr"
+ 	procd_set_param stdout 1
+ 	procd_set_param stderr 1
+@@ -100,3 +99,4 @@
+ service_triggers() {
+ 	procd_add_reload_trigger "$NAME"
++	procd_add_reload_interface_trigger lan
+ }

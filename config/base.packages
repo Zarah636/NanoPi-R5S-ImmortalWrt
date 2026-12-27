@@ -5,7 +5,7 @@ ppp ppp-mod-pppoe odhcp6c odhcpd-ipv6only dropbear
 kmod-nft-socket kmod-nft-tproxy kmod-tun kmod-inet-diag kmod-dummy kmod-ipt-raw
 kmod-nft-fullcone kmod-nft-offload kmod-nf-nathelper kmod-nf-nathelper-extra
 luci luci-base luci-compat luci-ssl-openssl luci-i18n-base-zh-cn luci-theme-bootstrap
-luci-app-firewall luci-app-package-manager luci-app-cpufreq luci-app-ttyd
+luci-app-firewall luci-app-package-manager luci-app-cpufreq ttyd luci-app-ttyd
 luci-proto-ppp luci-proto-ipv6 luci-proto-wireguard wireguard-tools kmod-wireguard
 # Docker and storage
 dockerd docker containerd runc docker-compose luci-app-dockerman

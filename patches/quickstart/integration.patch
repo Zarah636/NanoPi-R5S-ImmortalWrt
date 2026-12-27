@@ -1,0 +1,90 @@
+--- a/backend/service/guide_soft_source_usecase.go
++++ b/backend/service/guide_soft_source_usecase.go
+@@ -22,8 +22,6 @@
+ 
+ func newGuideSoftSourceService() *GuideSoftSourceService {
+-	return &GuideSoftSourceService{
+-		reader: newDefaultGuideSoftSourceReader(),
+-		writer: newDefaultGuideSoftSourceWriter(),
+-	}
++	store := &r5sSources{path: r5sDistfeeds, check: r5sIndexOK}
++	return &GuideSoftSourceService{reader: store, writer: store}
+ }
+ 
+@@ -57,5 +55,9 @@
+ 
+ func (service *GuideSoftSourceService) Set(ctx context.Context, input GuideSoftSourceInput) (*models.GuideSoftSourceResponseResult, error) {
+-	source := resolveGuideSoftSourceByIdentity(input.SoftSourceIdentity)
++	resolve := resolveGuideSoftSourceByIdentity
++	if _, ok := service.writer.(*r5sSources); ok {
++		resolve = r5sByIdentity
++	}
++	source := resolve(input.SoftSourceIdentity)
+ 	if len(source.Identity) < 1 {
+ 		return nil, errors.New("没有获取到对应的软件源")
+--- a/backend/service/network-online.go
++++ b/backend/service/network-online.go
+@@ -4,7 +4,4 @@
+ 	"context"
+ 	"crypto/tls"
+-	"errors"
+-	"fmt"
+-	"io/ioutil"
+ 	"net"
+ 	"net/http"
+@@ -115,34 +112,5 @@
+ 
+ func getDistFeedUrlForCheck() (string, error) {
+-	if canAccessPath("/etc/apk/repositories.d/distfeeds.list") {
+-		return getApkDistFeedUrlForCheck()
+-	} else {
+-		return getOpkgDistFeedUrlForCheck()
+-	}
+-}
+-
+-func getApkDistFeedUrlForCheck() (string, error) {
+-	// get first line starts with http of /etc/apk/repositories.d/distfeeds.list
+-	buf, err := ioutil.ReadFile("/etc/apk/repositories.d/distfeeds.list")
+-	if err != nil {
+-		return "", err
+-	}
+-	found := matchStringOnce(string(buf), `(?m)^(https?:\/\/.*\/base\/packages\.adb)$`)
+-	if found == nil {
+-		return "", errors.New("apk feed not found")
+-	}
+-	return found[1] + ".asc", nil
+-}
+-
+-func getOpkgDistFeedUrlForCheck() (string, error) {
+-	buf, err := ioutil.ReadFile("/etc/opkg/distfeeds.conf")
+-	if err != nil {
+-		return "", err
+-	}
+-	found := matchStringOnce(string(buf), `(?m)_base\s+(https?:\/\/.*[^\/])\/?$`)
+-	if found == nil {
+-		return "", errors.New("opkg feed not found")
+-	}
+-	return found[1] + "/Packages.sig", nil
++	return r5sIndexURL(r5sDistfeeds)
+ }
+ 
+@@ -181,17 +149,6 @@
+ 	}
+ 
+-	// check softSource ok ?
+-	if status == NetworkOnlineFailedSoftSource {
+-		if feedCheckURL != "" {
+-			l.Debugf("Checking feed URL: %v", feedCheckURL)
+-			cmdStr := fmt.Sprintf("curl --fail --show-error --max-time 5 -o /dev/null -s -L '%v'", feedCheckURL)
+-			_, err := utils.BatchOutputCmd(context.Background(), cmdStr, 0)
+-			if err == nil {
+-				status = NetworkOnlineOK
+-			}
+-		} else {
+-			// If distFeedUrl not found in other OpenWRT distribute, mark network OK
+-			status = NetworkOnlineOK
+-		}
++	if status == NetworkOnlineFailedSoftSource && feedCheckURL != "" && r5sIndexOK(context.Background(), feedCheckURL) {
++		status = NetworkOnlineOK
+ 	}
+ 

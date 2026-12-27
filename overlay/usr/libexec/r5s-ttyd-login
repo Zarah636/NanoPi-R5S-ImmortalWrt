@@ -1,0 +1,8 @@
+#!/bin/sh
+# A fresh image has an empty root password. Check each new session, so setting
+# the password in LuCI takes effect without restarting the terminal service.
+if ! grep -Eq '^root:\$[^:]+:' /etc/shadow; then
+    echo "终端暂不可用。请先在 LuCI 的「系统 → 管理权」中设置管理员密码，然后刷新终端。" >&2
+    exit 1
+fi
+exec /bin/login

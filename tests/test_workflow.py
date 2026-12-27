@@ -22,7 +22,7 @@ class RecipeTests(unittest.TestCase):
         workflow = (c.ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
         triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
-        self.assertIn("default: check", triggers.split("      profile:")[0])
+        self.assertIn("default: check", triggers.split("      source:")[0])
         self.assertIn("inputs.mode == 'build'", workflow)
         self.assertNotIn("write-all", workflow)
         self.assertNotIn(": write", workflow)
@@ -40,7 +40,6 @@ class RecipeTests(unittest.TestCase):
             self.assertRegex(entry[1], "^[a-f0-9]{64}$")
         self.assertRegex(lock["smart"]["sha256"], "^[a-f0-9]{64}$")
         self.assertRegex(lock["smart"]["url"], r"/[a-f0-9]{40}/master/smart/")
-        self.assertLess(set(c.packages("base")), set(c.packages("extended")))
         for profile in ("base", "extended"):
             config = c.requested_config(profile)
             c.validate_config(config, profile)
@@ -68,6 +67,9 @@ class RecipeTests(unittest.TestCase):
                     '\tapk_mirror="https://mirrors.vsean.net/openwrt"\nfi\n')
         patched = prepare.patch_default_mirror(upstream)
         self.assertEqual(patched, upstream.replace("https://mirrors.vsean.net/openwrt", c.APK_BASE))
+        self.assertEqual(prepare.patch_default_mirror(upstream, "extended"),
+                         upstream.replace("https://mirrors.vsean.net/openwrt",
+                                          "https://mirrors.pku.edu.cn/immortalwrt"))
         for unexpected in (patched, upstream + upstream):
             with self.assertRaises(ValueError):
                 prepare.patch_default_mirror(unexpected)
@@ -104,37 +106,31 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.include_nri_info(unexpected)
 
-    def test_openvpn_config_owner(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            feeds = Path(tmp)
-            app = feeds / "luci/applications/luci-app-openvpn-server/root/etc"
-            template = app / "config/openvpn"
-            defaults = app / "uci-defaults/openvpn"
-            daemon = feeds / "packages/net/openvpn/files/openvpn.config"
-            for path in (template, defaults, daemon):
-                path.parent.mkdir(parents=True)
-            original = "config openvpn sample_server\n\toption enabled 0\n"
-            daemon.write_text(original)
-            defaults.write_text("set firewall.openvpn.target='ACCEPT'\n")
-            config = "config openvpn 'myvpn'\n\toption enabled '0'\n\toption dev 'tun'\n"
-            for bad in (config.replace("'0'", "'1'"), config + "option enable 1\n",
-                        config.replace("myvpn", "other"), config + original):
-                template.write_text(bad)
-                with self.assertRaises(ValueError):
-                    prepare.configure_openvpn(feeds)
-                self.assertEqual(daemon.read_text(), original)
-            template.write_text(config)
-            prepare.configure_openvpn(feeds)
-            self.assertFalse(template.exists())
-            self.assertEqual(daemon.read_text(), config)
-            self.assertEqual(defaults.read_text(), prepare.NO_RULE)
-            with self.assertRaises(ValueError):
-                prepare.configure_openvpn(feeds)
+    def test_personal_vpn_selection(self):
+        base, extended = (set(c.packages(p)) for p in ("base", "extended"))
+        wg = {"luci-proto-wireguard", "wireguard-tools", "kmod-wireguard"}
+        self.assertEqual(base - extended, wg)
+        self.assertTrue({"luci-app-quickstart", "luci-app-homeproxy", "kmod-tun",
+                         "luci-app-openclash", "luci-app-store"} <= extended)
+        config = c.requested_config("extended")
+        for name in wg | {"luci-app-openvpn", "luci-app-openvpn-server", "openvpn-openssl",
+                          "openvpn-easy-rsa", "kmod-ovpn-backports", "tailscale",
+                          "luci-app-tailscale-community", "luci-i18n-tailscale-community-zh-cn"}:
+            self.assertNotIn(name, extended)
+            self.assertIn(f"# CONFIG_PACKAGE_{name} is not set", config.splitlines())
+        c.validate_config(config + "CONFIG_WOLFSSL_HAS_OPENVPN=y\n", "extended")
+        for option in ("kmod-wireguard=y", "openvpn-mbedtls=m", "luci-i18n-openvpn-zh-cn=y",
+                       "kmod-ovpn-backports=y", "rpcd-mod-wireguard=y", "tailscale=y",
+                       "tailscaled=m", "luci-app-tailscale-community=y", "luci-i18n-tailscale-community-zh-cn=y"):
+            with self.subTest(option=option), self.assertRaisesRegex(ValueError, "Unexpected VPN"):
+                c.validate_config(config + f"CONFIG_PACKAGE_{option}\n", "extended")
 
     def test_overlay_allowlist(self):
         overlay = c.ROOT / "overlay"
         self.assertEqual({f.relative_to(overlay).as_posix() for f in overlay.rglob("*") if f.is_file()},
-                         {"etc/uci-defaults/zzz-r5s", "usr/libexec/r5s-docker-check"})
+                         set(c.OVERLAY_SCRIPTS))
+        self.assertIn("usr/libexec/r5s-ttyd-login", c.OVERLAY_SCRIPTS)
+        self.assertTrue({"ttyd", "luci-app-ttyd"} <= set(c.packages("extended")))
 
     def test_changes_are_guarded(self):
         entry = c.read_json(c.LOCK)["runtime"]["dockerd"]
@@ -154,6 +150,33 @@ class RecipeTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_ttyd_image(self):
+        files = {
+            "etc/config/ttyd": b"config ttyd\n option interface '@lan'\n option check_origin '1'\n"
+                               b" option command '/bin/login'\n",
+            "etc/init.d/ttyd": b"network_is_up lan && network_get_device device lan\n"
+                               b' -i "$device"\n -O \nprocd_add_reload_interface_trigger lan\n'
+                               b'procd_set_param netdev "$device"\nR5S_TTYD_LAN_IP=$addr\n'
+                               b"procd_append_param command /usr/libexec/r5s-ttyd-login\n",
+            "etc/uci-defaults/zzz-r5s": (c.ROOT / "overlay/etc/uci-defaults/zzz-r5s").read_bytes(),
+            "bin/busybox": b"\x00login\x00",
+            "usr/share/ttyd/r5s-password.html": (c.ROOT / "patches/ttyd/r5s-password.html").read_bytes(),
+            "usr/bin/ttyd": b"/usr/share/ttyd/r5s-password.html",
+            "www/luci-static/resources/view/ttyd/term.js": (c.ROOT / "patches/ttyd/term.js").read_bytes(),
+        }
+        verify.check_ttyd(files.__getitem__, "base")
+        files["usr/lib/lua/luci/view/quickstart/main.htm"] = b"[ -x /etc/init.d/ttyd ] /etc/init.d/ttyd running"
+        verify.check_ttyd(files.__getitem__, "extended")
+        for path in tuple(files):
+            with self.subTest(path=path), patch.dict(files, {path: b""}), self.assertRaises(ValueError):
+                verify.check_ttyd(files.__getitem__, "extended")
+        config = "etc/config/ttyd"
+        for bad in (files[config].replace(b"@lan", b"@wan"),
+                    files[config].replace(b"/bin/login", b"/bin/sh"),
+                    files[config] + b"option url_arg '1'\n"):
+            with patch.dict(files, {config: bad}), self.assertRaises(ValueError):
+                verify.check_ttyd(files.__getitem__, "base")
+
     def test_firewall_defaults(self):
         software = "\toption flow_offloading\t1\n"
         hardware = "\toption flow_offloading_hw\t0\n"
@@ -177,7 +200,11 @@ class ImageTests(unittest.TestCase):
             "distfeeds.list": "\n".join(urls).encode(),
             "customfeeds.list": b"# example only\n",
             "compat.list": verify.ISTORE_COMPAT.encode(),
-            "99-default-settings-chinese": b'\tapk_mirror="https://downloads.immortalwrt.org"\n',
+            "99-default-settings-chinese": (
+                b'apk_mirror="$(uci -q get system.@imm_init[0].apk_mirror)"\n'
+                b'\tapk_mirror="https://downloads.immortalwrt.org"\n'
+                b'sed -i.bak "s,https://downloads.immortalwrt.org,$apk_mirror,g" '
+                b'"/etc/apk/repositories.d/distfeeds.list"\n'),
             "immortalwrt-25.12.pem": b"key1",
             "istore.pem": b"key2",
         }
@@ -187,8 +214,17 @@ class ImageTests(unittest.TestCase):
             return files[Path(path).name]
 
         with patch.dict(verify.APK_KEYS, keys):
-            self.assertEqual(verify.check_repositories(read, "base")["compat"], [])
-            self.assertEqual(verify.check_repositories(read, "extended")["distfeeds"], urls)
+            base = verify.check_repositories(read, "base")
+            self.assertEqual(base["compat"], [])
+            self.assertEqual(base["first_boot_distfeeds"], urls)
+            with self.assertRaises(ValueError):
+                verify.check_repositories(read, "extended")
+            key = "99-default-settings-chinese"
+            files[key] = files[key].replace(c.APK_BASE.encode(), c.APK_MIRRORS["extended"].encode(), 1)
+            result = verify.check_repositories(read, "extended")
+            self.assertEqual(result["distfeeds"], urls)
+            self.assertEqual(result["first_boot_distfeeds"], [
+                u.replace(c.APK_BASE, "https://mirrors.pku.edu.cn/immortalwrt") for u in urls])
             for bad in (urls[:-1], urls + [urls[1].replace("/base/", "/video/")],
                         urls + [urls[0]], [s.replace("immortalwrt", "openwrt") for s in urls]):
                 with patch.dict(files, {"distfeeds.list": "\n".join(bad).encode()}):
@@ -204,8 +240,9 @@ class ImageTests(unittest.TestCase):
                  "customfeeds.list": b"# empty\n", "compat.list": b"https://b/packages.adb\n",
                  "key.pem": b"public key"}
         repo = {"distfeeds": ["https://a/packages.adb"], "compat": ["https://b/packages.adb"],
+                "first_boot_distfeeds": ["https://mirror/immortalwrt/packages.adb"],
                 "public_key_sha256": {"key.pem": "checked"}}
-        urls = repo["distfeeds"] + repo["compat"]
+        urls = repo["first_boot_distfeeds"] + repo["compat"]
 
         def read(path):
             return files[Path(path).name]
@@ -220,6 +257,8 @@ class ImageTests(unittest.TestCase):
             self.assertEqual((root / "etc/apk/keys/key.pem").read_bytes(), files["key.pem"])
             self.assertEqual((root / "etc/apk/repositories.d/compat.list").read_bytes(),
                              files["compat.list"])
+            self.assertEqual((root / "etc/apk/repositories.d/distfeeds.list").read_text(),
+                             "https://mirror/immortalwrt/packages.adb\n")
             return subprocess.CompletedProcess(args, 0, "".join(f"[{url}]\n" for url in urls), "")
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(verify, "BUILD", Path(tmp)), \
@@ -288,15 +327,29 @@ class ImageTests(unittest.TestCase):
                 verify.check_profile(info, image)
 
     def test_runtime_and_manifest(self):
-        runtime = c.read_json(c.LOCK)["runtime"]
+        lock = prepare.resolve("locked")
+        runtime = lock["runtime"]
         versions = {name: "1-r1" for name in c.packages("extended")}
+        versions["ttyd"] = "1.7.7-r2"
+        versions["quickstart"] = "0.18.0-r2"
+        versions["luci-app-quickstart"] = "0.18.0-r1"
         versions.update({n: v[0] + "-r1" for n, v in runtime.items()})
         versions.update(kernel="6.12.121~abcd-r1", dropbear="2026.95-r1", tini="0.19.0-r4")
         text = "\n".join(f"{n} - {v}" for n, v in versions.items())
-        self.assertEqual(verify.check_manifest(text, "extended", runtime), versions)
-        for old in ("6.12.121", "2026.95", "29.7.2", "luci-app-store"):
+        self.assertEqual(verify.check_manifest(text, "extended", lock), versions)
+        for package in ("wireguard-tools", "kmod-wireguard", "luci-proto-wireguard",
+                        "openvpn-openssl", "luci-app-openvpn-server", "luci-i18n-openvpn-server-zh-cn",
+                        "openvpn-easy-rsa", "kmod-ovpn-backports", "tailscale", "tailscaled",
+                        "luci-app-tailscale-community", "luci-i18n-tailscale-community-zh-cn"):
+            with self.subTest(package=package), self.assertRaisesRegex(ValueError, "Unexpected VPN"):
+                verify.check_manifest(text + f"\n{package} - 1-r1", "extended", lock)
+        base = {n: versions.get(n, "1-r1") for n in c.packages("base") + ["kernel", "tini"]}
+        base_text = "\n".join(f"{n} - {v}" for n, v in base.items())
+        self.assertEqual(verify.check_manifest(base_text, "base", lock), base)
+        for old in ("6.12.121", "2026.95", "29.7.2", "luci-app-store", "0.18.0-r1", "0.18.0-r2",
+                    "1.7.7-r2"):
             with self.assertRaises(ValueError):
-                verify.check_manifest(text.replace(old, "1.0"), "extended", runtime)
+                verify.check_manifest(text.replace(old, "1.0"), "extended", lock)
 
     def test_module_abi(self):
         with tempfile.TemporaryDirectory() as tmp:

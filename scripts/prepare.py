@@ -5,7 +5,8 @@ import shutil
 import subprocess
 import tarfile
 
-from common import (APK_BASE, BRANCH, BUILD, LOCK, ROOT, SRC, read_json, requested_config,
+import quickstart
+from common import (APK_MIRRORS, BRANCH, BUILD, EDITION, LOCK, OVERLAY_SCRIPTS, ROOT, SRC, read_json, requested_config,
                     require, sha256, validate_config, version_tuple, write_json)
 
 GUARD = "/usr/libexec/r5s-docker-check || return 1"
@@ -30,6 +31,9 @@ def url(repo):
 
 def resolve(mode):
     lock = read_json(LOCK)
+    custom = read_json(LOCK.with_name("extended.lock.json"))
+    require(set(custom) == {"extra", "quickstart"}, "Unexpected extended lock fields")
+    lock.update(custom)
     if mode == "latest":
         for repo in lock["official"].values():
             head = git("ls-remote", "--exit-code", "--refs", url(repo[0]), f"refs/heads/{BRANCH}")
@@ -55,10 +59,10 @@ def replace_once(text, pattern, new):
     return result
 
 
-def patch_default_mirror(text):
+def patch_default_mirror(text, profile="base"):
     # Change only the fresh-install fallback. Keep the user's UCI override and locale.
     return replace_once(text, r'^\tapk_mirror="https://mirrors\.vsean\.net/openwrt"$',
-                        f'\tapk_mirror="{APK_BASE}"')
+                        f'\tapk_mirror="{APK_MIRRORS[profile]}"')
 
 
 def patch_flow_offloading(text):
@@ -119,32 +123,23 @@ def patch_runtime(utils, runtime):
     init.write_text(guard_init(init.read_text()))
 
 
-def configure_openvpn(feeds):
-    # Both APKs ship /etc/config/openvpn. Keep the daemon as sole owner and
-    # supply the disabled instance expected by the server UI and client export.
-    app = feeds / "luci/applications/luci-app-openvpn-server/root/etc"
-    template = app / "config/openvpn"
-    defaults = app / "uci-defaults/openvpn"
-    daemon = feeds / "packages/net/openvpn/files/openvpn.config"
-    for path in (template, defaults, daemon):
-        require(path.is_file() and not path.is_symlink(), f"Review OpenVPN input: {path}")
-    require("set firewall.openvpn.target='ACCEPT'" in defaults.read_text(),
-            "Review OpenVPN first-boot behavior")
-    require("config openvpn sample_server" in daemon.read_text(), "Review OpenVPN sample config")
-    config = template.read_text()
-    check_openvpn(config)
-    template.replace(daemon)
-    # Leave firewall, network and certificate setup to the administrator.
-    defaults.write_text(NO_RULE)
-
-
-def check_openvpn(text):
-    config = [s.split("#", 1)[0].replace("'", "").replace('"', "").split()
-              for s in text.splitlines()]
-    sections = [s for s in config if s[:1] == ["config"]]
-    switches = [s for s in config if s[:2] in (["option", "enable"], ["option", "enabled"])]
-    require(sections == [["config", "openvpn", "myvpn"]] and switches == [["option", "enabled", "0"]],
-            "Check disabled myvpn template")
+def configure_ttyd(package):
+    patches = ROOT / "patches/ttyd"
+    require(sha256(package / "files/ttyd.init") ==
+            "dd1b44cba270cd203237d0eac223f6674cf2ed05008320acac3d62896c6a18ed",
+            "Review upstream ttyd service before applying the LAN policy")
+    run("patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i",
+        patches / "service.patch", cwd=package)
+    for name in ("200-bind-lan-device.patch", "210-password-notice.patch", "r5s-password.html"):
+        dest = package / ("patches" if name.endswith(".patch") else "files") / name
+        require(not dest.exists(), f"Unexpected ttyd package file: {name}")
+        shutil.copyfile(patches / name, dest)
+    term = SRC / "feeds/luci/applications/luci-app-ttyd/htdocs/luci-static/resources/view/ttyd/term.js"
+    require(term.is_file() and sha256(term) ==
+            "b9c51a31e5a41e69de b4ba561a6c8aa957dd1b3695e775a0531eff0f841c6f7e".replace(" ", ""),
+            "Review upstream ttyd LuCI page before applying the LAN controls")
+    shutil.copyfile(patches / "term.js", term)
+    run("bash", ROOT / "tests/ttyd.sh", package / "files/ttyd.init", cwd=ROOT)
 
 
 def add_extras(extras):
@@ -164,7 +159,7 @@ def add_extras(extras):
 
 def install_overlay(smart):
     files = SRC / "files"
-    for rel in ("usr/libexec/r5s-docker-check", "etc/uci-defaults/zzz-r5s"):
+    for rel in OVERLAY_SCRIPTS:
         dest = files / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "overlay" / rel, dest)
@@ -190,7 +185,7 @@ def install_overlay(smart):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=["base", "extended"])
+    parser.add_argument("profile", choices=[EDITION])
     parser.add_argument("source", choices=["locked", "latest"])
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
@@ -201,7 +196,7 @@ def main():
         print(f"{name} {repo} {rev}", flush=True)
     fetch(SRC, *official["immortalwrt"])
     defaults = SRC / "package/emortal/default-settings/files" / CHINESE_DEFAULTS
-    defaults.write_text(patch_default_mirror(defaults.read_text()))
+    defaults.write_text(patch_default_mirror(defaults.read_text(), args.profile))
     firewall = SRC / FIREWALL_PATCH
     firewall.write_text(patch_flow_offloading(firewall.read_text()))
     feeds = {n: spec for n, spec in official.items() if n != "immortalwrt"}
@@ -223,15 +218,21 @@ def main():
                           'NODEJS_BIN_SUM:=439e9c438acdf6a6ffe47418da709153d66c4bed812e30a473faacb107dd2791')
     node.write_text(recipe)
     patch_runtime(SRC / "feeds/packages/utils", lock["runtime"])
+    configure_ttyd(SRC / "feeds/packages/utils/ttyd")
+    backend = None
     if args.profile == "extended":
-        configure_openvpn(SRC / "feeds")
         add_extras(lock["extra"])
+        qs = lock["quickstart"]
+        tree = BUILD / "extra/quickstart-source"
+        fetch(tree, qs["repo"], qs["revision"])
+        backend = quickstart.prepare(tree, SRC / "package/r5s", qs)
     run("./scripts/feeds", "update", "-i", "packages")
     run("./scripts/feeds", "install", "-a")
     smart_hash = install_overlay(lock["smart"])
     write_json(BUILD / "selection.json", {
         "profile": args.profile, "source": args.source, "recipe": git("rev-parse", "HEAD"),
         "smart_binary_sha256": smart_hash,
+        "quickstart": backend,
         "extras_used": sorted(lock["extra"]) if args.profile == "extended" else [],
     })
     config = SRC / ".config"
