@@ -217,6 +217,10 @@ def main():
                           'NODEJS_BIN:=node-v$(PKG_VERSION)-linux-arm64.tar.gz')
     recipe = replace_once(recipe, r'^NODEJS_BIN_SUM:=361718c444e49af2ca5a110c83ba6a8901143f23ab285ebbef0341f391f482a9$',
                           'NODEJS_BIN_SUM:=95c264150aceb7f3437a29fd6984924f5f8d1511ea3cbd6c508b83f6c555dae2')
+    recipe = replace_once(recipe, r'^NODEJS_BIN_SUM:=b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406$',
+                          'NODEJS_BIN_SUM:=f7a1e486dbc8b286847815b477d4fb5e9fb963ed4489c3e1588853d685f589f9')
+    recipe = replace_once(recipe, r'^NODEJS_BIN_SUM:=5848553868b402d3fabb5b09270649977780a390f832155721025a08b5104455$',
+                          'NODEJS_BIN_SUM:=439e9c438acdf6a6ffe47418da709153d66c4bed812e30a473faacb107dd2791')
     node.write_text(recipe)
     patch_runtime(SRC / "feeds/packages/utils", lock["runtime"])
     if args.profile == "extended":
