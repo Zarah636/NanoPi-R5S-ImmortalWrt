@@ -31,6 +31,27 @@ class RecipeTests(unittest.TestCase):
         stages = re.findall(r"run: bash scripts/build\.sh (\w+)", workflow)
         self.assertEqual(stages, ["download", "prepare", "world"])
 
+    def test_source_release(self):
+        lock = prepare.resolve("locked")
+        self.assertEqual(lock["release"], "25.12.3")
+        self.assertEqual(lock["official"]["immortalwrt"][1],
+                         "cc895f1679a728eb0a7eb8d4bdfd936252ee95a5")
+        with patch.object(prepare, "git", return_value="a" * 40 + "\trefs/heads/openwrt-25.12"):
+            self.assertEqual(prepare.resolve("latest")["release"], "25.12-SNAPSHOT")
+        mk = ("VERSION_NUMBER:=$(if $(VERSION_NUMBER),$(VERSION_NUMBER),25.12.3)\n"
+              "VERSION_REPO:=$(if $(VERSION_REPO),$(VERSION_REPO),"
+              "https://downloads.immortalwrt.org/releases/25.12.3)\n")
+        feeds = prepare.feed_config(lock)
+        prepare.check_release(lock, mk, feeds)
+        for bad in (mk.replace("25.12.3", "25.12-SNAPSHOT", 1),
+                    mk.replace("releases/25.12.3", "releases/25.12-SNAPSHOT")):
+            with self.assertRaises(ValueError):
+                prepare.check_release(lock, bad, feeds)
+        with self.assertRaises(ValueError):
+            prepare.check_release(lock, mk, feeds.replace("^", "^bad", 1))
+        lock["release"] = "25.12-SNAPSHOT"
+        prepare.check_release(lock, mk.replace("25.12.3", lock["release"]), "branch feeds")
+
     def test_inputs(self):
         lock = prepare.resolve("locked")
         self.assertEqual(set(lock["official"]), {"immortalwrt", "packages", "luci",
@@ -150,6 +171,16 @@ class RecipeTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
+    def test_factory_acme(self):
+        config = "config acme\nconfig cert 'example'\n option enabled '0'\n"
+        self.assertEqual(verify.check_acme(config, "config defaults\n"), 1)
+        for bad in (config.replace("'0'", "'1'"), config + "config cert\n",
+                    config + " option enabled '1'\n"):
+            with self.assertRaises(ValueError):
+                verify.check_acme(bad, "")
+        with self.assertRaises(ValueError):
+            verify.check_acme(config, "config rule\n option name 'Allow-ACME'\n")
+
     def test_ttyd_image(self):
         files = {
             "etc/config/ttyd": b"config ttyd\n option interface '@lan'\n option check_origin '1'\n"
@@ -170,6 +201,9 @@ class ImageTests(unittest.TestCase):
         for path in tuple(files):
             with self.subTest(path=path), patch.dict(files, {path: b""}), self.assertRaises(ValueError):
                 verify.check_ttyd(files.__getitem__, "extended")
+        key = "etc/uci-defaults/zzz-r5s"
+        with patch.dict(files, {key: b"# ttyd is disabled\n"}), self.assertRaises(ValueError):
+            verify.check_ttyd(files.__getitem__, "extended")
         config = "etc/config/ttyd"
         for bad in (files[config].replace(b"@lan", b"@wan"),
                     files[config].replace(b"/bin/login", b"/bin/sh"),
@@ -192,7 +226,8 @@ class ImageTests(unittest.TestCase):
                 verify.check_firewall(broken)
 
     def test_apk_repositories(self):
-        root = "https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT"
+        release = "25.12.3"
+        root = "https://downloads.immortalwrt.org/releases/25.12.3"
         urls = [root + "/targets/rockchip/armv8/packages/packages.adb"]
         urls.extend(f"{root}/packages/aarch64_generic/{feed}/packages.adb"
                     for feed in ["base", "luci", "packages", "routing", "telephony"])
@@ -214,26 +249,32 @@ class ImageTests(unittest.TestCase):
             return files[Path(path).name]
 
         with patch.dict(verify.APK_KEYS, keys):
-            base = verify.check_repositories(read, "base")
+            base = verify.check_repositories(read, "base", release)
             self.assertEqual(base["compat"], [])
             self.assertEqual(base["first_boot_distfeeds"], urls)
             with self.assertRaises(ValueError):
-                verify.check_repositories(read, "extended")
+                verify.check_repositories(read, "extended", release)
             key = "99-default-settings-chinese"
             files[key] = files[key].replace(c.APK_BASE.encode(), c.APK_MIRRORS["extended"].encode(), 1)
-            result = verify.check_repositories(read, "extended")
+            result = verify.check_repositories(read, "extended", release)
             self.assertEqual(result["distfeeds"], urls)
             self.assertEqual(result["first_boot_distfeeds"], [
                 u.replace(c.APK_BASE, "https://mirrors.pku.edu.cn/immortalwrt") for u in urls])
-            for bad in (urls[:-1], urls + [urls[1].replace("/base/", "/video/")],
+            snapshot = [url.replace(release, "25.12-SNAPSHOT") for url in urls]
+            with patch.dict(files, {"distfeeds.list": "\n".join(snapshot).encode()}):
+                result = verify.check_repositories(read, c.EDITION, "25.12-SNAPSHOT")
+                self.assertEqual(result["distfeeds"], snapshot)
+            with self.assertRaises(ValueError):
+                verify.check_repositories(read, c.EDITION, "25.12-SNAPSHOT")
+            for bad in (snapshot, [snapshot[0], *urls[1:]], urls[:-1], urls + [urls[1].replace("/base/", "/video/")],
                         urls + [urls[0]], [s.replace("immortalwrt", "openwrt") for s in urls]):
                 with patch.dict(files, {"distfeeds.list": "\n".join(bad).encode()}):
                     with self.assertRaises(ValueError):
-                        verify.check_repositories(read, "extended")
+                        verify.check_repositories(read, "extended", release)
             for name in files:
                 with patch.dict(files, {name: b"unexpected"}):
                     with self.assertRaises(ValueError):
-                        verify.check_repositories(read, "extended")
+                        verify.check_repositories(read, "extended", release)
 
     def test_host_apk_probe(self):
         files = {"arch": b"aarch64_generic\n", "distfeeds.list": b"https://a/packages.adb\n",
@@ -334,7 +375,7 @@ class ImageTests(unittest.TestCase):
         versions["quickstart"] = "0.18.0-r2"
         versions["luci-app-quickstart"] = "0.18.0-r1"
         versions.update({n: v[0] + "-r1" for n, v in runtime.items()})
-        versions.update(kernel="6.12.121~abcd-r1", dropbear="2026.95-r1", tini="0.19.0-r4")
+        versions.update(kernel="6.12.122~abcd-r1", dropbear="2026.95-r2", tini="0.19.0-r4")
         text = "\n".join(f"{n} - {v}" for n, v in versions.items())
         self.assertEqual(verify.check_manifest(text, "extended", lock), versions)
         for package in ("wireguard-tools", "kmod-wireguard", "luci-proto-wireguard",
@@ -346,18 +387,28 @@ class ImageTests(unittest.TestCase):
         base = {n: versions.get(n, "1-r1") for n in c.packages("base") + ["kernel", "tini"]}
         base_text = "\n".join(f"{n} - {v}" for n, v in base.items())
         self.assertEqual(verify.check_manifest(base_text, "base", lock), base)
-        for old in ("6.12.121", "2026.95", "29.7.2", "luci-app-store", "0.18.0-r1", "0.18.0-r2",
+        for old in ("6.12.122", "2026.95", "29.7.2", "luci-app-store", "0.18.0-r1", "0.18.0-r2",
                     "1.7.7-r2"):
             with self.assertRaises(ValueError):
                 verify.check_manifest(text.replace(old, "1.0"), "extended", lock)
+
+    def test_metadata_release(self):
+        info = {"version_number": "25.12.3", "version_code": "r38521-8ad73ba681ca"}
+        fw = {"version": "25.12.3", "revision": info["version_code"]}
+        verify.check_version(info, fw, "25.12.3")
+        for bad in (dict(fw, version="25.12-SNAPSHOT"), dict(fw, revision="r0-older")):
+            with self.assertRaises(ValueError):
+                verify.check_version(info, bad, "25.12.3")
+        with self.assertRaises(ValueError):
+            verify.check_version(info, fw, "25.12-SNAPSHOT")
 
     def test_module_abi(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             index = folder / "Packages.manifest"
-            apk = folder / "kmod-r8125-6.12.121-r1.apk"
-            text = "Package: kmod-r8125\nVersion: 6.12.121-r1\nDepends: kernel=6.12.121~abcd-r1, libc\n"
-            versions = {"kernel": "6.12.121~abcd-r1", "kmod-r8125": "6.12.121-r1"}
+            apk = folder / "kmod-r8125-6.12.122-r1.apk"
+            text = "Package: kmod-r8125\nVersion: 6.12.122-r1\nDepends: kernel=6.12.122~abcd-r1, libc\n"
+            versions = {"kernel": "6.12.122~abcd-r1", "kmod-r8125": "6.12.122-r1"}
             apk.write_bytes(b"dummy")
             index.write_text(text)
             self.assertEqual(verify.check_kmods(folder, versions), {"kmod-r8125": apk})

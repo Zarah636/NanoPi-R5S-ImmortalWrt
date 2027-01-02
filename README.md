@@ -33,7 +33,7 @@
 
 1. 在 [Actions 页面](https://github.com/Zarah636/NanoPi-R5S-ImmortalWrt/actions/workflows/build.yml)打开 **NanoPi R5S · ImmortalWrt 25.12**，点击 **Run workflow**。
 2. 分支选择 `extended`。个人版由分支决定，无需选择固件方案。
-3. `mode` 选 `build`；`source` 首次建议选 `locked`；`cache` 可保留 `auto`。
+3. `mode` 选 `build`；`source` 首次建议选 `locked`（固定 ImmortalWrt 25.12.3 及配套软件源）；`cache` 可保留 `auto`。
 4. 等任务完成后，在这次运行页面下载 Artifact，并查看验收报告和校验文件。
 
 只检查配方时可把 `mode` 选成 `check`。它不会下载源码或编译固件，也不能确认上游软件源当时可用。工作流只在手动运行时启动，不会自动刷机或发布 Release。

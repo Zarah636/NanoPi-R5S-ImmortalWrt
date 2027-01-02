@@ -8,7 +8,7 @@ if uci -q get openclash.config >/dev/null; then
 fi
 # Both LuCI and QuickStart use the same LAN-only ttyd instance. It stays off
 # until the user explicitly enables it from the terminal page.
-for service in miniupnpd linkease; do
+for service in ttyd miniupnpd linkease; do
     [ ! -x "/etc/init.d/$service" ] || "/etc/init.d/$service" disable
 done
 exit 0

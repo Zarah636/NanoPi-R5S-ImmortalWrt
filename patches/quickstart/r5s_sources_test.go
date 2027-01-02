@@ -14,7 +14,7 @@ import (
 )
 
 func r5sSample(root string) string {
-	const prefix = "/releases/25.12-SNAPSHOT/"
+	const prefix = r5sRelease
 	s := "# Do not edit other lists\r\n\r\n" + root + prefix + "targets/rockchip/armv8/packages/packages.adb\r\n"
 	for _, name := range []string{"base", "luci", "packages", "routing", "telephony"} {
 		s += " " + root + prefix + "packages/aarch64_generic/" + name + "/packages.adb\r\n"
@@ -56,7 +56,7 @@ func TestR5SMenuAndSwitch(t *testing.T) {
 		if err != nil || *got.SoftSource != *entry {
 			t.Fatalf("set/get %v: %v %v", ids[i], got, err)
 		}
-		want := roots[i] + "/releases/25.12-SNAPSHOT/packages/aarch64_generic/base/packages.adb"
+		want := roots[i] + r5sRelease + "packages/aarch64_generic/base/packages.adb"
 		url, err := r5sIndexURL(s.path)
 		if err != nil || probe != want || url != want {
 			t.Fatalf("index check: %q %q %v", probe, url, err)
@@ -90,7 +90,8 @@ func TestR5SFailureKeepsOriginal(t *testing.T) {
 		{"PKU", good, false}, {"PKU", "", true},
 		{"PKU", good + good, true},
 		{"PKU", strings.Replace(good, "telephony", "video", 1), true},
-		{"PKU", strings.Replace(good, "25.12-SNAPSHOT", "24.10", 1), true},
+		{"PKU", strings.Replace(good, r5sRelease, "/releases/24.10/", 1), true},
+		{"PKU", strings.ReplaceAll(good, r5sRelease, "/releases/25.12.2/"), true},
 		{"PKU", strings.Replace(good, "aarch64_generic", "x86_64", 1), true},
 		{"PKU", strings.Replace(good, "downloads.", "other.", 1), true},
 		{"PKU", good + "custom\n", true},

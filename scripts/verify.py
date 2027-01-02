@@ -20,7 +20,6 @@ SECTOR = 512
 PARTS = [(65536, 32768), (131072, 4194304)]
 END = 4325376 * SECTOR
 OUT = ROOT / "out"
-APK_RELEASE = f"{APK_BASE}/releases/25.12-SNAPSHOT"
 ISTORE_COMPAT = "https://istore.istoreos.com/repo-apk/all/compat/packages.adb"
 # SHA-256 of the PEM files in immortalwrt/keyring@14e1f88 and linkease/istore@a97ace3.
 APK_KEYS = {
@@ -70,10 +69,11 @@ def repository_lines(data):
             if line.strip() and not line.lstrip().startswith("#")]
 
 
-def check_repositories(cat, profile):
+def check_repositories(cat, profile, release):
+    apk_release = f"{APK_BASE}/releases/{release}"
     directory = "etc/apk/repositories.d/"
-    expected = [f"{APK_RELEASE}/targets/{TARGET}/packages/packages.adb"]
-    expected.extend(f"{APK_RELEASE}/packages/{APK_ARCH}/{name}/packages.adb"
+    expected = [f"{apk_release}/targets/{TARGET}/packages/packages.adb"]
+    expected.extend(f"{apk_release}/packages/{APK_ARCH}/{name}/packages.adb"
                     for name in ("base", *APK_FEEDS))
     distfeeds = repository_lines(cat(directory + "distfeeds.list"))
     require(sorted(distfeeds) == sorted(expected), f"Unexpected APK repositories: {distfeeds}")
@@ -153,6 +153,18 @@ def check_firewall(text):
     return offload
 
 
+def check_acme(config, firewall):
+    # acme-common defaults to enabled when a cert section omits the option.
+    sections = re.split(r"(?m)^[ \t]*config[ \t]+", config.replace("'", "").replace('"', ""))[1:]
+    require(any(re.match(r"acme\b", s) for s in sections), "Missing ACME global settings")
+    certs = [s for s in sections if re.match(r"cert\b", s)]
+    for cert in certs:
+        enabled = re.findall(r"(?m)^[ \t]*option[ \t]+enabled[ \t]+(\S+)", cert)
+        require(enabled == ["0"], "Expected explicitly disabled ACME certificate")
+    require(not re.search(r"(?im)^[^#\n]*\bacme\b", firewall), "Unexpected ACME firewall entry")
+    return len(certs)
+
+
 def check_ttyd(cat, profile):
     config = [s.split() for s in cat("etc/config/ttyd").decode().replace("'", "").splitlines()
               if s.strip()]
@@ -167,7 +179,8 @@ def check_ttyd(cat, profile):
             and "url_arg:+-a" not in init and re.search(r"(?m)^\s*-O\s", init),
             "Missing ttyd service restrictions")
     defaults = cat("etc/uci-defaults/zzz-r5s")
-    require(b"ttyd" in defaults and b"/etc/init.d/ttyd enable" not in defaults
+    require(b"for service in ttyd miniupnpd linkease; do" in defaults.splitlines()
+            and b'/etc/init.d/$service" disable' in defaults and b"/etc/init.d/ttyd enable" not in defaults
             and b"\0login\0" in cat("bin/busybox"), "Unexpected ttyd autostart or missing login")
     page = "usr/share/ttyd/r5s-password.html"
     require(cat(page) == (ROOT / "patches/ttyd/r5s-password.html").read_bytes()
@@ -185,7 +198,7 @@ def check_ttyd(cat, profile):
                 "Check QuickStart terminal detection")
 
 
-def check_root(raw, profile, selection):
+def check_root(raw, profile, selection, release):
     def cat(path):
         return subprocess.check_output(["unsquashfs", "-offset", str(PARTS[1][0] * SECTOR),
                                         "-cat", raw, path])
@@ -197,20 +210,28 @@ def check_root(raw, profile, selection):
     for name in ("boot", "start_service", "reload_service"):
         require(name + "() {\n\t" + GUARD in init, f"Missing Docker guard on {name}")
     if profile == "extended":
+        require(selection["quickstart"]["release"] == release, "Wrong QuickStart APK release")
         quickstart.check_image(cat, selection["quickstart"])
         require(cat("etc/uci-defaults/linkease-fw") == NO_RULE.encode(),
                 "Unexpected LinkEase firewall defaults")
     digest = hashlib.sha256(cat("etc/openclash/core/clash_meta")).hexdigest()
     require(digest == selection["smart_binary_sha256"], "Smart core in image does not match")
-    offload = check_firewall(cat("etc/config/firewall").decode())
-    repositories = check_repositories(cat, profile)
-    return repositories, offload, probe_apk(cat, repositories)
+    firewall = cat("etc/config/firewall").decode()
+    offload = check_firewall(firewall)
+    certs = check_acme(cat("etc/config/acme").decode(), firewall)
+    repositories = check_repositories(cat, profile, release)
+    return repositories, offload, probe_apk(cat, repositories), certs
 
 
 def one(items, label):
     items = list(items)
     require(len(items) == 1, f"Expected one {label}, found {len(items)}")
     return items[0]
+
+
+def check_version(info, fw, release):
+    require(info["version_number"] == fw["version"] == release, "Wrong firmware release")
+    require(info["version_code"] == fw["revision"], "Inconsistent firmware revision")
 
 
 def check_profile(info, image):
@@ -236,7 +257,7 @@ def check_manifest(text, profile, lock):
     expected = set(packages(profile)) | {"kernel", "tini"}
     missing = sorted(expected - installed.keys())
     require(not missing, f"Missing from final manifest: {missing}")
-    for name, minimum in [("kernel", (6, 12, 121)), ("dropbear", (2026, 95))]:
+    for name, minimum in [("kernel", (6, 12, 122)), ("dropbear", (2026, 95))]:
         ver = version_tuple(re.split("[~-]", installed[name])[0])
         require(ver >= minimum, f"Check {name} version {ver}")
         if name == "kernel":
@@ -281,17 +302,22 @@ def main():
     validate_config((SRC / ".config").read_text(), profile)
     image = one(target.glob(f"*-rockchip-armv8-{PROFILE}-squashfs-sysupgrade.img.gz"), "R5S image")
     manifest = one((f for f in target.glob("*.manifest") if f.name != "Packages.manifest"), "manifest")
-    check_profile(read_json(target / "profiles.json"), image)
+    info = read_json(target / "profiles.json")
+    check_profile(info, image)
+    lock = read_json(BUILD / "lock.json")
+    release = lock["release"]
     metadata = BUILD / "fwtool.json"
     subprocess.run([SRC / "staging_dir/host/bin/fwtool", "-i", metadata, image], check=True)
-    require(DEVICE in read_json(metadata)["supported_devices"], "Incompatible fwtool metadata")
+    fw = read_json(metadata)
+    require(DEVICE in fw["supported_devices"], "Incompatible fwtool metadata")
+    check_version(info, fw["version"], release)
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         raw = Path(tmp) / "r5s.img"
         with image.open("rb") as stream, raw.open("w+b") as f:
             length = unpack(stream, f)
             check_layout(f)
-        repositories, offload, probe = check_root(raw, profile, selection)
-    installed = check_manifest(manifest.read_text(), profile, read_json(BUILD / "lock.json"))
+        repositories, offload, probe, certs = check_root(raw, profile, selection, release)
+    installed = check_manifest(manifest.read_text(), profile, lock)
     modules = check_kmods(target, installed)
     OUT.mkdir()
     for path in (image, manifest, metadata, target / "profiles.json", BUILD / "lock.json",
@@ -309,9 +335,11 @@ def main():
         "missing": sorted(expected - installed.keys()),
     })
     summary = {
+        "release": release, "revision": info["version_code"],
         "board": DEVICE, "partitions_start_length_sectors": PARTS, "image_bytes": length,
         "first_excluded_sector": length // SECTOR, "kernel": installed["kernel"],
         "dropbear": installed["dropbear"], "verified_module_count": len(modules),
+        "acme_defaults": {"disabled_certificates": certs, "enabled_certificates": 0},
         "ttyd_defaults": {"version": installed["ttyd"], "interface": "@lan", "port": 7681,
                           "autostart": False, "login": "/bin/login"},
         "package_count": len(installed), "profile": profile,

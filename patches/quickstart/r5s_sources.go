@@ -45,7 +45,7 @@ func (s *r5sSources) ListSources(context.Context) ([]*models.GuideSoftSourceInfo
 	return list, nil
 }
 
-const r5sRelease = "/releases/25.12-SNAPSHOT/"
+const r5sRelease = "/releases/@R5S_RELEASE@/"
 const r5sBase = r5sRelease + "packages/aarch64_generic/base/packages.adb"
 
 // Require the complete target and feed set before touching the live file.

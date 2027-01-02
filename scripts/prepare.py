@@ -6,7 +6,7 @@ import subprocess
 import tarfile
 
 import quickstart
-from common import (APK_MIRRORS, BRANCH, BUILD, EDITION, LOCK, OVERLAY_SCRIPTS, ROOT, SRC, read_json, requested_config,
+from common import (APK_BASE, APK_MIRRORS, BRANCH, BUILD, EDITION, LOCK, OVERLAY_SCRIPTS, ROOT, SRC, read_json, requested_config,
                     require, sha256, validate_config, version_tuple, write_json)
 
 GUARD = "/usr/libexec/r5s-docker-check || return 1"
@@ -31,10 +31,12 @@ def url(repo):
 
 def resolve(mode):
     lock = read_json(LOCK)
+    require(re.fullmatch(r"25\.12\.\d+", lock["release"]), "Expected a stable 25.12 release")
     custom = read_json(LOCK.with_name("extended.lock.json"))
     require(set(custom) == {"extra", "quickstart"}, "Unexpected extended lock fields")
     lock.update(custom)
     if mode == "latest":
+        lock["release"] = "25.12-SNAPSHOT"
         for repo in lock["official"].values():
             head = git("ls-remote", "--exit-code", "--refs", url(repo[0]), f"refs/heads/{BRANCH}")
             repo[1] = head.split()[0]
@@ -42,6 +44,21 @@ def resolve(mode):
         for entry in lock[group].values():
             require(re.fullmatch("[a-f0-9]{40}", entry[1]), "Invalid source revision")
     return lock
+
+
+def feed_config(lock):
+    return "".join(f"src-git {name} {url(repo)}^{rev}\n"
+                   for name, (repo, rev) in lock["official"].items() if name != "immortalwrt")
+
+
+def check_release(lock, version_mk, upstream_feeds):
+    release = lock["release"]
+    for key, value in (("VERSION_NUMBER", release), ("VERSION_REPO", f"{APK_BASE}/releases/{release}")):
+        line = f"{key}:=$(if $({key}),$({key}),{value})"
+        require(line in version_mk.splitlines(), f"Unexpected upstream {key} for {release}")
+    if release != "25.12-SNAPSHOT":
+        require(feed_config(lock).splitlines() == upstream_feeds.splitlines(),
+                f"Locked feeds differ from the {release} tag")
 
 
 def fetch(path, repo, revision):
@@ -195,14 +212,14 @@ def main():
     for name, (repo, rev) in official.items():
         print(f"{name} {repo} {rev}", flush=True)
     fetch(SRC, *official["immortalwrt"])
+    check_release(lock, (SRC / "include/version.mk").read_text(), (SRC / "feeds.conf.default").read_text())
+    print("Validated source release and repository:", lock["release"], flush=True)
     defaults = SRC / "package/emortal/default-settings/files" / CHINESE_DEFAULTS
     defaults.write_text(patch_default_mirror(defaults.read_text(), args.profile))
     firewall = SRC / FIREWALL_PATCH
     firewall.write_text(patch_flow_offloading(firewall.read_text()))
     feeds = {n: spec for n, spec in official.items() if n != "immortalwrt"}
-    (SRC / "feeds.conf").write_text("".join(
-        f"src-git {name} {url(repo)}^{rev}\n" for name, (repo, rev) in feeds.items()
-    ))
+    (SRC / "feeds.conf").write_text(feed_config(lock))
     run("./scripts/feeds", "update", "-a")
     for name, (_, rev) in feeds.items():
         require(git("rev-parse", "HEAD", cwd=SRC / "feeds" / name) == rev, f"Wrong feed {name}")
@@ -222,7 +239,7 @@ def main():
     backend = None
     if args.profile == "extended":
         add_extras(lock["extra"])
-        qs = lock["quickstart"]
+        qs = dict(lock["quickstart"], release=lock["release"])
         tree = BUILD / "extra/quickstart-source"
         fetch(tree, qs["repo"], qs["revision"])
         backend = quickstart.prepare(tree, SRC / "package/r5s", qs)

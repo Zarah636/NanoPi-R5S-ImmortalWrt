@@ -56,7 +56,12 @@ def patch_source(tree, packages, spec):
     for name in (BACKEND, TEST):
         target = backend / "service" / name
         require(not target.exists(), f"Upstream already contains {name}")
-        shutil.copyfile(PATCHES / name, target)
+        if name == BACKEND:
+            source = (PATCHES / name).read_text()
+            require(source.count("@R5S_RELEASE@") == 1, "Missing QuickStart release placeholder")
+            target.write_text(source.replace("@R5S_RELEASE@", spec["release"]))
+        else:
+            shutil.copyfile(PATCHES / name, target)
 
 
 def patch_ui(packages):
@@ -112,7 +117,7 @@ def build_backend(tree, pkg, spec, env):
     subprocess.run(["git", "diff", "--exit-code", "--", "go.mod", "go.sum"], cwd=backend,
                    check=True)
     digest = sha256(binary)
-    check_binary(binary.read_bytes(), digest)
+    check_binary(binary.read_bytes(), digest, spec["release"])
     shutil.copyfile(tree / "LICENSE", pkg / "files/quickstart.LICENSE")
     makefile.write_text(recipe(makefile.read_text(), digest, patch))
     return {**spec, "binary_sha256": digest, "patch_sha256": patch}
@@ -128,7 +133,9 @@ def prepare(tree, packages, spec):
     return build_backend(tree, packages / "quickstart", spec, env)
 
 
-def check_binary(data, digest):
+def check_binary(data, digest, release):
+    require(f"/releases/{release}/packages/aarch64_generic/base/packages.adb".encode() in data,
+            "Wrong QuickStart APK index")
     require(data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\xb7\x00"
             and hashlib.sha256(data).hexdigest() == digest, "Wrong QuickStart ARM64 backend")
     require(APK_MIRRORS["extended"].encode() in data and b"mirrors.nju.edu.cn/immortalwrt" in data,
@@ -137,7 +144,7 @@ def check_binary(data, digest):
 
 def check_image(cat, spec):
     require(spec["patch_sha256"] == patch_digest(), "Stale QuickStart patch")
-    check_binary(cat("usr/sbin/quickstart"), spec["binary_sha256"])
+    check_binary(cat("usr/sbin/quickstart"), spec["binary_sha256"], spec["release"])
     lines = cat("usr/share/quickstart/MANIFEST").decode().splitlines()
     for key, field in (("git_sha", "revision"), ("version", "version"), ("go_version", "toolchain"),
                        ("quickstart.aarch64", "binary_sha256"), ("r5s_patch_sha256", "patch_sha256")):

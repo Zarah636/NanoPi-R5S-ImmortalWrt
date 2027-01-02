@@ -20,7 +20,7 @@ for name in ttyd miniupnpd linkease; do
 done
 uci() { return 1; }
 ( . ./defaults )
-[[ $(cat events) == $'miniupnpd disable\nlinkease disable' ]]
+[[ $(cat events) == $'ttyd disable\nminiupnpd disable\nlinkease disable' ]]
 
 # No account data is read from the host. A fresh or locked account must
 # never reach login, even if the LAN service is already up.
