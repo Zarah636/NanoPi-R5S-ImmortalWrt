@@ -27,7 +27,9 @@
 
 ## 设备端 APK 软件源
 
-全新安装默认直接使用 [ImmortalWrt 25.12-SNAPSHOT](https://downloads.immortalwrt.org/releases/25.12-SNAPSHOT/)，保留中文环境及手动设置镜像的能力。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
+默认使用 [ImmortalWrt v25.12.3](https://github.com/immortalwrt/immortalwrt/releases/tag/v25.12.3) 和该标签固定的五个 feed。升级时同步更新源码锁里的 release、主仓库和各 feed 提交。构建先核对上游版本、仓库地址和发布标签的 feeds.conf.default，验收再比对成品版本和 APK 路径。选择 latest 时仍跟踪 openwrt-25.12 分支和 25.12-SNAPSHOT 仓库。
+
+使用 `locked` 编译并全新安装时，默认使用 [ImmortalWrt 25.12.3](https://downloads.immortalwrt.org/releases/25.12.3/)，保留中文环境及手动设置镜像的能力。系统源位于 `/etc/apk/repositories.d/distfeeds.list`，包括 `rockchip/armv8` 的目标包和 `aarch64_generic` 的 base、luci、packages、routing、telephony。构建仍拉取锁定的 video 源码，设备端不启用上游未发布的 video 索引。
 
 验收从成品读取源列表、首次启动脚本与软件源公钥，结果写入 `verification.json` 的 `apk_repositories`。源码锁不冻结在线仓库。升级时原有的 `opkg_mirror` 或 `apk_mirror` 设置可能改变实际地址，首次启动后可查看下列输出核对。
 
